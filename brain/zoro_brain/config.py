@@ -73,6 +73,10 @@ class Settings:
     daily_task_limit: int = 500
     # Maximum accepted raw audio upload in bytes (enforced while streaming the body).
     max_audio_upload_bytes: int = 10 * 1024 * 1024
+    # Directory holding connections.json / secrets.dat (the DPAPI credential vault).
+    # None disables the vault (env vars only); the server entry point defaults it to
+    # %APPDATA%\Zoro.
+    data_dir: str | None = None
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -109,4 +113,5 @@ class Settings:
             max_audio_upload_bytes=int(
                 _env_float("ZORO_MAX_AUDIO_UPLOAD_BYTES", float(10 * 1024 * 1024))
             ),
+            data_dir=_env_optional("ZORO_DATA_DIR"),
         )

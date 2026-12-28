@@ -812,19 +812,39 @@ class VoiceService:
         self._orchestrator = orchestrator
         self._transcriber = transcriber
         self._factory = transcriber_factory
+        self._transcriber_key: str | None = None
+        self._injected = transcriber is not None or transcriber_factory is not None
+
+    def _credentials(self) -> Any:
+        getter = getattr(self._orchestrator, "credentials", None)
+        if callable(getter):
+            return getter()
+        return None
 
     def available(self) -> bool:
-        return bool(
-            self._transcriber is not None
-            or self._factory is not None
-            or self.settings.openai_api_key
-        )
+        if self._injected or self._transcriber is not None:
+            return True
+        creds = self._credentials()
+        if creds is not None:
+            return bool(creds.available)
+        return bool(self.settings.openai_api_key)
 
     async def _get_transcriber(self) -> Transcriber:
-        if self._transcriber is None:
-            if self._factory is not None:
-                self._transcriber = self._factory(self.settings)
-            elif self.settings.openai_api_key:
+        if self._injected:
+            if self._transcriber is None:
+                self._transcriber = self._factory(self.settings)  # type: ignore[misc]
+            return self._transcriber
+        creds = self._credentials()
+        if creds is None:
+            if not self.settings.openai_api_key:
+                raise VoiceError(
+                    503,
+                    "transcriber_unavailable",
+                    "Speech-to-text is not configured: set OPENAI_API_KEY "
+                    "(and optionally ZORO_STT_MODEL / ZORO_STT_LANGUAGE).",
+                )
+            key = f"env|{self.settings.openai_api_key}|{self.settings.stt_model}"
+            if self._transcriber is None or self._transcriber_key != key:
                 try:
                     client = await self._orchestrator.openai_client()
                 except Exception as exc:  # noqa: BLE001
@@ -838,13 +858,38 @@ class VoiceService:
                     model=self.settings.stt_model,
                     language=self.settings.stt_language,
                 )
-            else:
+                self._transcriber_key = key
+            return self._transcriber
+        if not creds.available:
+            raise VoiceError(
+                503,
+                "transcriber_unavailable",
+                creds.error
+                or "Speech-to-text is not configured: activate an OpenAI connection "
+                "(or set OPENAI_API_KEY).",
+            )
+        from .connections import credential_fingerprint
+
+        key = credential_fingerprint(creds) + "|" + creds.stt_model
+        if self._transcriber is None or self._transcriber_key != key:
+            old = self._transcriber
+            try:
+                client = await self._orchestrator.openai_client()
+            except Exception as exc:  # noqa: BLE001
                 raise VoiceError(
                     503,
                     "transcriber_unavailable",
-                    "Speech-to-text is not configured: set OPENAI_API_KEY "
-                    "(and optionally ZORO_STT_MODEL / ZORO_STT_LANGUAGE).",
-                )
+                    f"Speech-to-text client could not be created: {type(exc).__name__}: {exc}",
+                ) from exc
+            if old is not None:
+                with contextlib.suppress(Exception):
+                    await old.aclose()
+            self._transcriber = OpenAITranscriber(
+                client,
+                model=creds.stt_model or self.settings.stt_model,
+                language=self.settings.stt_language,
+            )
+            self._transcriber_key = key
         return self._transcriber
 
     async def transcribe(self, audio: bytes, *, language: str | None = None) -> str:

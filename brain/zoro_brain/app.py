@@ -31,9 +31,15 @@ from pydantic import BaseModel
 
 from . import __version__
 from .config import Settings
+from .connections import ConnectionStore, ConnectionStoreError
 from .events import TERMINAL_EVENT_TYPES
 from .models import (
     ApproveRequest,
+    ConnectionCreateRequest,
+    ConnectionListResponse,
+    ConnectionProbeResponse,
+    ConnectionResponse,
+    ConnectionUpdateRequest,
     CreateTaskResponse,
     HealthResponse,
     TaskRequest,
@@ -68,15 +74,19 @@ def create_app(
     criteria_suggester: Any = None,
     transcriber: Transcriber | None = None,
     transcriber_factory: Callable[[Settings], Transcriber] | None = None,
+    connections: ConnectionStore | None = None,
 ) -> FastAPI:
     """Build the ASGI app. Dependencies can be injected for tests."""
     settings = settings or Settings.from_env()
+    if connections is None and settings.data_dir:
+        connections = ConnectionStore(settings.data_dir)
     orchestrator = Orchestrator(
         settings,
         pet=pet,
         planner_factory=planner_factory,
         desktop_factory=desktop_factory,
         criteria_suggester=criteria_suggester,
+        connections=connections,
     )
     voice_service = VoiceService(
         settings,
@@ -100,6 +110,7 @@ def create_app(
     app.state.settings = settings
     app.state.orchestrator = orchestrator
     app.state.voice_service = voice_service
+    app.state.connections = connections
     # Host/Origin validation + bearer-token auth run before any route or body parsing.
     app.add_middleware(SecurityMiddleware, settings=settings)
     voice_limiter = RateLimiter(settings.voice_per_minute, 60.0)
@@ -113,6 +124,14 @@ def create_app(
 
     @app.exception_handler(VoiceError)
     async def _voice_error(_request: Any, exc: VoiceError) -> JSONResponse:
+        return JSONResponse(
+            status_code=exc.status, content=_error_payload(exc.error, exc.message)
+        )
+
+    @app.exception_handler(ConnectionStoreError)
+    async def _connection_error(
+        _request: Any, exc: ConnectionStoreError
+    ) -> JSONResponse:
         return JSONResponse(
             status_code=exc.status, content=_error_payload(exc.error, exc.message)
         )
@@ -161,14 +180,80 @@ def create_app(
     @app.get("/health", response_model=HealthResponse)
     @app.get("/v1/health", response_model=HealthResponse)
     async def health() -> HealthResponse:
+        creds = orchestrator.credentials()
+        active = orchestrator.active_connection()
         return HealthResponse(
             version=__version__,
-            model=settings.model,
+            model=creds.planner_model,
             planner_available=orchestrator.planner_available(),
             companion_url=settings.companion_url or None,
             voice_available=voice_service.available(),
-            stt_model=settings.stt_model,
+            stt_model=creds.stt_model,
+            active_connection=active["id"] if active else None,
+            connection_kind=active["kind"] if active else None,
         )
+
+    # ---- connections (credential vault) --------------------------------------------
+    def _require_connections() -> ConnectionStore:
+        if connections is None:
+            raise ConnectionStoreError(
+                503,
+                "vault_unavailable",
+                "The credential vault is disabled: start the brain with a data directory "
+                "(ZORO_DATA_DIR or the default %APPDATA%\\Zoro).",
+            )
+        return connections
+
+    @app.get("/v1/connections", response_model=ConnectionListResponse)
+    async def list_connections() -> ConnectionListResponse:
+        store = _require_connections()
+        return ConnectionListResponse(
+            connections=store.list_connections(), active_id=store.active_id()
+        )
+
+    @app.post("/v1/connections", status_code=201, response_model=ConnectionResponse)
+    async def create_connection(request: ConnectionCreateRequest) -> ConnectionResponse:
+        store = _require_connections()
+        payload = request.model_dump(exclude_none=True)
+        if request.models is not None:
+            payload["models"] = request.models.model_dump(exclude_none=True)
+        return ConnectionResponse(connection=store.create(payload))
+
+    @app.get("/v1/connections/{conn_id}", response_model=ConnectionResponse)
+    async def get_connection(conn_id: str) -> ConnectionResponse:
+        store = _require_connections()
+        return ConnectionResponse(connection=store.get_connection(conn_id))
+
+    @app.patch("/v1/connections/{conn_id}", response_model=ConnectionResponse)
+    async def update_connection(
+        conn_id: str, request: ConnectionUpdateRequest
+    ) -> ConnectionResponse:
+        store = _require_connections()
+        patch = request.model_dump(exclude_unset=True)
+        if request.models is not None:
+            patch["models"] = request.models.model_dump(exclude_none=True)
+        if "name" in patch and patch["name"] is None:
+            patch.pop("name")
+        if "base_url" in patch and patch["base_url"] is None:
+            patch.pop("base_url")
+        return ConnectionResponse(connection=store.update(conn_id, patch))
+
+    @app.delete("/v1/connections/{conn_id}")
+    async def delete_connection(conn_id: str) -> dict[str, Any]:
+        store = _require_connections()
+        store.delete(conn_id)
+        return {"ok": True}
+
+    @app.post("/v1/connections/{conn_id}/activate", response_model=ConnectionResponse)
+    async def activate_connection(conn_id: str) -> ConnectionResponse:
+        store = _require_connections()
+        return ConnectionResponse(connection=store.activate(conn_id))
+
+    @app.post("/v1/connections/{conn_id}/probe", response_model=ConnectionProbeResponse)
+    async def probe_connection(conn_id: str) -> ConnectionProbeResponse:
+        store = _require_connections()
+        result = await store.probe(conn_id)
+        return ConnectionProbeResponse(connection_id=conn_id, **result)
 
     # ---- tasks -------------------------------------------------------------------
     @app.post("/v1/tasks", status_code=201, response_model=CreateTaskResponse)

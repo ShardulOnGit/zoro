@@ -287,3 +287,61 @@ class HealthResponse(BaseModel):
     companion_url: str | None
     voice_available: bool = False
     stt_model: str = ""
+    active_connection: str | None = None
+    connection_kind: str | None = None
+
+
+class ConnectionModels(BaseModel):
+    """Model roles for a connection: planner, independent criteria suggester, speech-to-text."""
+
+    planner: str | None = Field(default=None, max_length=100)
+    criteria: str | None = Field(default=None, max_length=100)
+    stt: str | None = Field(default=None, max_length=100)
+
+
+class ConnectionCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=64)
+    kind: Literal["openai", "openai_compatible", "demo"]
+    base_url: str | None = Field(default=None, max_length=2048)
+    api_key: str | None = Field(default=None, max_length=4096)
+    models: ConnectionModels | None = None
+
+
+class ConnectionUpdateRequest(BaseModel):
+    name: str | None = Field(default=None, max_length=64)
+    base_url: str | None = Field(default=None, max_length=2048)
+    api_key: str | None = Field(default=None, max_length=4096)
+    models: ConnectionModels | None = None
+
+
+class ConnectionView(BaseModel):
+    """A connection as shown to clients: never includes the API key."""
+
+    id: str
+    name: str
+    kind: Literal["openai", "openai_compatible", "demo"]
+    base_url: str | None = None
+    models: dict[str, str] = Field(default_factory=dict)
+    has_key: bool = False
+    key_hint: str = ""
+    active: bool = False
+    created_at: str | None = None
+    updated_at: str | None = None
+
+
+class ConnectionListResponse(BaseModel):
+    connections: list[ConnectionView]
+    active_id: str | None = None
+
+
+class ConnectionResponse(BaseModel):
+    connection: ConnectionView
+
+
+class ConnectionProbeResponse(BaseModel):
+    ok: bool
+    connection_id: str
+    status_code: int | None = None
+    message: str
+    latency_ms: int = 0
+    model: str | None = None

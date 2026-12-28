@@ -81,10 +81,18 @@ async def _serve_with_voice(
     app, settings: Settings, *, wake: str | None, once: bool
 ) -> int:
     """Run the HTTP API and the microphone voice loop in one process."""
-    if not settings.openai_api_key:
+    has_openai = bool(settings.openai_api_key)
+    if not has_openai and settings.data_dir:
+        from .connections import ConnectionStore, ConnectionStoreError
+
+        try:
+            has_openai = ConnectionStore(settings.data_dir).credentials().available
+        except ConnectionStoreError:
+            has_openai = False
+    if not has_openai:
         print(
-            "--voice needs OPENAI_API_KEY (speech-to-text, automatic success criteria and the planner). "
-            "Set it, or start the API without --voice.",
+            "--voice needs an OpenAI connection (speech-to-text, automatic success criteria and the planner). "
+            "Add one in Connections, set OPENAI_API_KEY, or start the API without --voice.",
             file=sys.stderr,
         )
         return 2
@@ -137,6 +145,10 @@ async def _serve_with_voice(
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     settings = Settings.from_env()
+    if not settings.data_dir:
+        from .connections import default_data_dir
+
+        settings.data_dir = str(default_data_dir())
     if args.host:
         settings.host = args.host
     if args.port:

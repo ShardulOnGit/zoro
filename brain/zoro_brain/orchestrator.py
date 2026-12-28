@@ -59,6 +59,12 @@ from .safety import (
 from .verify import verify_criteria
 from .voice import OpenAICriteriaSuggester
 from .security import RateLimiter
+from .connections import (
+    ConnectionStore,
+    ConnectionStoreError,
+    OpenAICredentials,
+    credential_fingerprint,
+)
 
 PlannerFactory = Callable[[TaskRequest, Any, Settings], Planner]
 DesktopFactory = Callable[[TaskRequest, Settings], Any]
@@ -221,6 +227,7 @@ class Orchestrator:
         planner_factory: PlannerFactory | None = None,
         desktop_factory: DesktopFactory | None = None,
         criteria_suggester: Any = None,
+        connections: ConnectionStore | None = None,
     ) -> None:
         self.settings = settings
         self.bus = EventBus(history_limit=settings.event_history_limit)
@@ -234,7 +241,11 @@ class Orchestrator:
         self._planner_factory = planner_factory
         self._desktop_factory = desktop_factory
         self._criteria_suggester = criteria_suggester
+        self._injected_suggester = criteria_suggester
+        self._suggester_key: str | None = None
+        self._connections = connections
         self._openai_client: Any = None
+        self._openai_client_key: str | None = None
         # Single-flight live desktop: one task drives the real mouse/keyboard/screen at a
         # time; additional live tasks wait (FIFO) in a bounded queue.
         self._live_lock = asyncio.Lock()
@@ -245,13 +256,40 @@ class Orchestrator:
         self._task_limiter = RateLimiter(settings.tasks_per_minute, 60.0)
 
     # ---- public API ----------------------------------------------------------------
+    def credentials(self) -> OpenAICredentials:
+        """Effective OpenAI-plane credentials: active vault connection, else env vars."""
+        env = OpenAICredentials(
+            api_key=self.settings.openai_api_key,
+            base_url=self.settings.openai_base_url,
+            planner_model=self.settings.model,
+            criteria_model=self.settings.model,
+            stt_model=self.settings.stt_model,
+            kind="env",
+        )
+        if self._connections is None:
+            return env
+        try:
+            return self._connections.credentials(env)
+        except ConnectionStoreError as exc:  # pragma: no cover - defensive
+            return OpenAICredentials(kind="error", error=exc.message)
+
+    def active_connection(self) -> dict[str, Any] | None:
+        """Public view of the active connection (for /health); None without a vault."""
+        if self._connections is None:
+            return None
+        try:
+            active_id = self._connections.active_id()
+            if not active_id:
+                return None
+            return self._connections.get_connection(active_id)
+        except ConnectionStoreError:
+            return None
+
+    def _has_openai(self) -> bool:
+        return self._planner_factory is not None or self.credentials().available
+
     def planner_available(self) -> dict[str, bool]:
-        return {
-            "sim": True,
-            "openai": bool(
-                self._planner_factory is not None or self.settings.openai_api_key
-            ),
-        }
+        return {"sim": True, "openai": self._has_openai()}
 
     def list_tasks(self) -> list[TaskView]:
         ordered = sorted(
@@ -286,16 +324,16 @@ class Orchestrator:
                 "planner_unavailable",
                 "No planner is available: submit a task with `sim_plan` for the deterministic planner, or set OPENAI_API_KEY.",
             )
-        if (
-            planner_name == "openai"
-            and self._planner_factory is None
-            and not self.settings.openai_api_key
-        ):
-            raise ApiError(
-                503,
-                "planner_unavailable",
-                "The OpenAI planner is not configured: set OPENAI_API_KEY (and optionally OPENAI_BASE_URL / ZORO_MODEL).",
-            )
+        if planner_name == "openai" and self._planner_factory is None:
+            creds = self.credentials()
+            if not creds.available:
+                raise ApiError(
+                    503,
+                    "planner_unavailable",
+                    creds.error
+                    or "No OpenAI connection is active: open Connections and add an API key "
+                    "(or activate the demo brain for offline tasks).",
+                )
         if not desktop_name:
             raise ApiError(
                 503,
@@ -509,6 +547,11 @@ class Orchestrator:
             with contextlib.suppress(Exception):
                 await self._openai_client.close()
             self._openai_client = None
+            self._openai_client_key = None
+        if self._openai_client is not None:
+            with contextlib.suppress(Exception):
+                await self._openai_client.close()
+            self._openai_client = None
         with contextlib.suppress(Exception):
             await self.pet.aclose()
 
@@ -520,9 +563,7 @@ class Orchestrator:
     def _resolve_planes(self, req: TaskRequest) -> tuple[str, str]:
         """Resolve ``auto`` planner/desktop choices and reject impossible combinations."""
         has_sim_plan = bool(req.sim_plan)
-        has_key = self._planner_factory is not None or bool(
-            self.settings.openai_api_key
-        )
+        has_key = self._has_openai()
 
         planner = req.planner
         if planner == "auto":
@@ -567,42 +608,71 @@ class Orchestrator:
         return planner, desktop
 
     async def _get_openai_client(self) -> Any:
-        if self._openai_client is None:
-            try:
-                from openai import AsyncOpenAI
-            except Exception as exc:  # noqa: BLE001
-                raise ApiError(
-                    503,
-                    "planner_unavailable",
-                    f"The `openai` package is not installed: {exc}",
-                ) from exc
-            kwargs: dict[str, Any] = {
-                "api_key": self.settings.openai_api_key,
-                "max_retries": 1,
-            }
-            if self.settings.openai_base_url:
-                kwargs["base_url"] = self.settings.openai_base_url
-            self._openai_client = AsyncOpenAI(**kwargs)
+        creds = self.credentials()
+        if not creds.available:
+            raise ApiError(
+                503,
+                "connection_unavailable",
+                creds.error
+                or "No OpenAI key is configured: add a connection with an API key, or set OPENAI_API_KEY.",
+            )
+        key = credential_fingerprint(creds)
+        if self._openai_client is not None and self._openai_client_key == key:
+            return self._openai_client
+        try:
+            from openai import AsyncOpenAI
+        except Exception as exc:  # noqa: BLE001
+            raise ApiError(
+                503,
+                "planner_unavailable",
+                f"The `openai` package is not installed: {exc}",
+            ) from exc
+        kwargs: dict[str, Any] = {
+            "api_key": creds.api_key,
+            "max_retries": 1,
+        }
+        if creds.base_url:
+            kwargs["base_url"] = creds.base_url
+        old_client = self._openai_client
+        self._openai_client = AsyncOpenAI(**kwargs)
+        self._openai_client_key = key
+        if old_client is not None:
+            with contextlib.suppress(Exception):
+                await old_client.close()
         return self._openai_client
 
     async def _derive_criteria(self, goal: str) -> list[Criterion]:
         """Ask the criteria suggester for checkable file criteria for a spoken goal."""
+        creds = self.credentials()
         suggester = self._criteria_suggester
+        key = credential_fingerprint(creds)
+        if (
+            suggester is not None
+            and self._injected_suggester is None
+            and self._suggester_key != key
+        ):
+            # The active connection changed: never reuse a suggester built for the old one.
+            with contextlib.suppress(Exception):
+                await suggester.aclose()
+            suggester = None
+            self._criteria_suggester = None
         if suggester is None:
-            if not self.settings.openai_api_key:
+            if not creds.available:
                 raise ApiError(
                     503,
                     "criteria_unavailable",
-                    "`auto_criteria` needs the OpenAI key (for the criteria suggester) or explicit `success_criteria`.",
+                    creds.error
+                    or "`auto_criteria` needs an active OpenAI connection (for the criteria suggester) or explicit `success_criteria`.",
                 )
             client = await self._get_openai_client()
             suggester = OpenAICriteriaSuggester(
                 client,
-                model=self.settings.model,
+                model=creds.criteria_model,
                 workspace=self.settings.workspace,
                 timeout_seconds=min(self.settings.planner_timeout_seconds, 45.0),
             )
             self._criteria_suggester = suggester
+            self._suggester_key = key
         try:
             criteria = list(await suggester.suggest(goal))
         except asyncio.CancelledError:
@@ -777,7 +847,7 @@ class Orchestrator:
             client = await self._get_openai_client()
             planner = OpenAIPlanner(
                 client,
-                model=self.settings.model,
+                model=self.credentials().planner_model,
                 timeout_seconds=self.settings.planner_timeout_seconds,
             )
 
