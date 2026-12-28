@@ -1,0 +1,245 @@
+name: Build, test and package Zoro
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+  PYTHONUNBUFFERED: 1
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    name: Rust (${{ matrix.target }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [x86_64-pc-windows-gnu, aarch64-pc-windows-gnu]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          target: ${{ matrix.target }}
+
+      - name: Cache cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-${{ matrix.target }}-${{ hashFiles('Cargo.lock') }}
+
+      - name: Cache cargo target
+        uses: actions/cache@v4
+        with:
+          path: target-gnu
+          key: cargo-target-${{ matrix.target }}-${{ hashFiles('Cargo.lock') }}
+
+      - name: Run Rust tests
+        run: cargo test --target ${{ matrix.target }} --release
+
+      - name: Build release binaries
+        run: cargo build --target ${{ matrix.target }} --release
+
+      - name: Stage zoro.exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: zoro-${{ matrix.target }}
+          path: target-gnu/${{ matrix.target }}/release/zoro.exe
+
+      - name: Stage zoro-launcher.exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: zoro-launcher-${{ matrix.target }}
+          path: target-gnu/${{ matrix.target }}/release/zoro-launcher.exe
+
+  python:
+    name: Python brain
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Cache pip
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: pip-${{ hashFiles('brain/pyproject.toml') }}
+
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          cd brain
+          pip install -e . pytest uiautomation sounddevice pyinstaller
+
+      - name: Run Python tests
+        shell: pwsh
+        run: |
+          cd brain
+          python -m pytest -p no:cacheprovider -W ignore::DeprecationWarning -q
+
+      - name: Package frozen brain (PyInstaller)
+        shell: pwsh
+        run: |
+          cd brain
+          pyinstaller zoro-brain.spec --distpath dist/zoro-brain --workpath build/zoro-brain --noconfirm
+
+      - name: Publish frozen brain
+        uses: actions/upload-artifact@v4
+        with:
+          name: zoro-brain-frozen
+          path: brain/dist/zoro-brain/**
+
+  package:
+    name: Package portable zip + SBOM
+    needs: [rust, python]
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Create staging directory
+        shell: pwsh
+        run: New-Item -ItemType Directory -Path dist/staged -Force
+
+      - name: Download x64 binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: zoro-x86_64-pc-windows-gnu
+          path: dist/staged/x64
+
+      - name: Download ARM64 binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: zoro-aarch64-pc-windows-gnu
+          path: dist/staged/arm64
+
+      - name: Download x64 launcher
+        uses: actions/download-artifact@v4
+        with:
+          name: zoro-launcher-x86_64-pc-windows-gnu
+          path: dist/staged/x64
+
+      - name: Download ARM64 launcher
+        uses: actions/download-artifact@v4
+        with:
+          name: zoro-launcher-aarch64-pc-windows-gnu
+          path: dist/staged/arm64
+
+      - name: Download frozen brain
+        uses: actions/download-artifact@v4
+        with:
+          name: zoro-brain-frozen
+          path: dist/staged/brain
+
+      - name: Set up Python (SBOM)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Set up Rust (cargo tree for SBOM)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Generate SBOM
+        shell: pwsh
+        run: |
+          $sbom = @()
+          $sbom += "Zoro SBOM $(Get-Date -Format 'yyyy-MM-dd')"
+          $sbom += ""
+          $sbom += "--- Python packages ---"
+          cd brain
+          pip freeze | Sort-Object | ForEach-Object { $sbom += $_ }
+          $sbom += ""
+          $sbom += "--- Rust dependencies ---"
+          cargo tree --prefix none | Sort-Object | ForEach-Object { $sbom += $_ }
+          $sbom | Out-File -FilePath dist/sbom.txt -Encoding utf8
+
+      - name: Create portable zip
+        shell: pwsh
+        run: |
+          Compress-Archive -Path dist/staged/* -DestinationPath "dist/zoro-win-x64-portable.zip"
+
+      - name: Publish portable zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: zoro-portable
+          path: dist/*.zip
+
+      - name: Publish SBOM
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom
+          path: dist/sbom.txt
+
+  installer:
+    name: Build Inno Setup installer
+    needs: package
+    runs-on: windows-latest
+    if: github.event_name != 'pull_request'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download portable zip
+        uses: actions/download-artifact@v4
+        with:
+          name: zoro-portable
+          path: dist
+
+      - name: Install Inno Setup 6
+        shell: pwsh
+        run: |
+          if (-not (Get-Command "ISCC.exe" -ErrorAction SilentlyContinue)) {
+            throw "Inno Setup (ISCC.exe) is required to build the installer."
+          }
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          cd installer
+          ISCC.exe zoro.iss
+
+      - name: Publish installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: installers
+          path: installer/Output/*.exe
+
+  signing:
+    name: Signing-ready check
+    needs: installer
+    runs-on: windows-latest
+    if: github.event_name != 'pull_request'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check for code-signing certificate
+        shell: pwsh
+        run: |
+          $cert = Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert -ErrorAction SilentlyContinue
+          if ($cert) {
+            Write-Host "Code-signing certificate found: $($cert.Subject)"
+            Write-Host "::set-output name=has_cert::true"
+          } else {
+            Write-Host "No code-signing certificate; binaries are signing-ready but unsigned."
+            Write-Host "::set-output name=has_cert::false"
+          }
