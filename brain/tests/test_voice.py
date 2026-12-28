@@ -1014,6 +1014,85 @@ def test_voice_loop_hears_command_answers_approval_and_reports_verified():
     )
 
 
+def test_voice_loop_answers_a_mid_task_question():
+    settings = Settings(companion_url=None, openai_api_key=None)
+    pet = RecordingPet()
+    # Command first, then the spoken answer to the planner's question.
+    transcriber = FakeTranscriber("Zoro save the report", "Documents")
+    suggester = FakeCriteriaSuggester(
+        [Criterion(type="file_exists", path="report.txt")]
+    )
+    ask_user = {
+        "type": "function_call",
+        "call_id": "q1",
+        "name": "ask_user",
+        "arguments": json.dumps(
+            {
+                "question": "Which folder should I save to?",
+                "options": ["Documents", "Desktop"],
+            }
+        ),
+    }
+    planner_client = _FakePlannerClient(
+        [
+            _resp("r1", ask_user),
+            _resp("r2", _report_done("d1", "Saved report.txt to Documents.")),
+        ]
+    )
+    app = create_app(
+        settings,
+        pet=pet,
+        transcriber=transcriber,
+        criteria_suggester=suggester,
+        planner_factory=lambda req, driver, st: OpenAIPlanner(
+            planner_client, model="gpt-test", timeout_seconds=5
+        ),
+        desktop_factory=lambda req, st: SimDesktop({"report.txt": "draft"}),
+    )
+    wavs = [_wav(200, amp=0.4), _wav(200, amp=0.4)]
+    lines: list[str] = []
+
+    async def record():
+        return wavs.pop(0) if wavs else None
+
+    async def scenario():
+        async with app.router.lifespan_context(app):
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(
+                transport=transport, base_url="http://127.0.0.1:7790"
+            ) as http:
+                loop = VoiceLoop(
+                    brain_url="http://127.0.0.1:7790",
+                    companion_url="",
+                    wake="zoro",
+                    once=True,
+                    client=http,
+                    record=record,
+                    printer=lines.append,
+                    poll_interval=0.01,
+                    planner="openai",
+                    desktop="sim",
+                )
+                code = await asyncio.wait_for(loop.run(), timeout=20)
+                tasks = (await http.get("/v1/tasks")).json()["tasks"]
+                return code, tasks
+
+    code, tasks = asyncio.run(scenario())
+    assert code == 0
+    assert len(tasks) == 1
+    task = tasks[0]
+    assert task["status"] == "completed", task
+    assert task["verification"]["status"] == "verified"
+    # The command was transcribed, then the spoken answer.
+    assert len(transcriber.calls) == 2
+    # The loop asked the question aloud and confirmed the answer was sent.
+    assert any("Question:" in line for line in lines)
+    assert any("Answer sent." in line for line in lines)
+    assert any(
+        line.startswith("Done (verified):") and "Documents." in line for line in lines
+    )
+
+
 def test_voice_loop_denies_by_voice_and_ignores_unclear_answers():
     settings = Settings(companion_url=None, openai_api_key=None)
     pet = RecordingPet()

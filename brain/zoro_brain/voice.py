@@ -1180,6 +1180,7 @@ class VoiceLoop:
     async def _follow(self, task_id: str) -> None:
         seen_status: str | None = None
         asked_approval: set[str] = set()
+        answered_questions: set[str] = set()
         while True:
             try:
                 response = await self._http().get(f"/v1/tasks/{task_id}")
@@ -1204,7 +1205,64 @@ class VoiceLoop:
                 if approval_id and approval_id not in asked_approval:
                     asked_approval.add(approval_id)
                     await self._answer_approval(task, approval)
+            question = task.get("pending_question")
+            if status == "awaiting_question" and isinstance(question, dict):
+                question_id = str(question.get("id", ""))
+                if question_id and question_id not in answered_questions:
+                    answered_questions.add(question_id)
+                    await self._answer_question(task, question)
             await asyncio.sleep(self.poll_interval)
+
+    async def _answer_question(
+        self, task: dict[str, Any], question: dict[str, Any]
+    ) -> None:
+        question_text = str(question.get("question") or "").strip()
+        options = question.get("options") or []
+        self._say(f"Question: {question_text or 'the planner needs your input'}")
+        if options:
+            self._say("Options: " + "; ".join(str(option) for option in options))
+        await self._pet(
+            "wait",
+            question_text or "The planner has a question.",
+            duration_ms=8000,
+            priority=3,
+        )
+        for _ in range(self.max_questions):
+            wav = await self._capture()
+            if not wav:
+                continue
+            try:
+                reply = await self._transcribe(wav)
+            except VoiceError as exc:
+                if exc.error == "transcriber_unavailable":
+                    raise
+                self._say(f"Speech-to-text problem: {exc.message}")
+                continue
+            answer = reply.strip()
+            if not answer:
+                continue
+            self._say(f'Heard: "{answer}"')
+            await self._resolve_question(str(task["id"]), str(question["id"]), answer)
+            return
+        self._say("No answer heard; letting the planner continue with an assumption.")
+
+    async def _resolve_question(
+        self, task_id: str, question_id: str, answer: str
+    ) -> None:
+        body: dict[str, Any] = {"question_id": question_id, "answer": answer}
+        try:
+            response = await self._http().post(
+                f"/v1/tasks/{task_id}/question", json=body
+            )
+        except httpx.HTTPError as exc:
+            self._say(f"Could not send the answer: {exc}")
+            return
+        if response.status_code != 200:
+            self._say(
+                f"Answer rejected: {_error_payload(response).get('message', response.text[:200])}"
+            )
+            return
+        self._say("Answer sent.")
 
     async def _answer_approval(
         self, task: dict[str, Any], approval: dict[str, Any]
