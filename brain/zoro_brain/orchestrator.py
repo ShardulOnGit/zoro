@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
+import inspect
 import json
 import logging
 import secrets
@@ -32,6 +33,7 @@ from .desktop import LiveDesktop, SimDesktop, validate_action
 from .events import TERMINAL_EVENT_TYPES, EventBus
 from .history import HistoryStore
 from .models import (
+    ActionPreview,
     ActionResultView,
     ApprovalRequestView,
     ApproveRequest,
@@ -51,10 +53,13 @@ from .planner import (
     SimPlanner,
     StepFeedback,
 )
+from .policies import PoliciesView, PolicyError, PolicyStore
 from .safety import (
     RiskFinding,
     approval_speech,
     assess_actions,
+    blocked_actions_hits,
+    blocked_app_hits,
     describe_action,
     summarize_actions,
 )
@@ -79,6 +84,8 @@ STAT_KEYS: tuple[str, ...] = (
     "actions_executed",
     "actions_failed",
     "actions_denied",
+    "actions_blocked",
+    "takeovers",
     "approvals_requested",
     "approvals_granted",
     "verifications",
@@ -233,9 +240,11 @@ class Orchestrator:
         criteria_suggester: Any = None,
         connections: ConnectionStore | None = None,
         history: HistoryStore | None = None,
+        policies: PolicyStore | None = None,
     ) -> None:
         self.settings = settings
         self._history = history
+        self._policies = policies if policies is not None else PolicyStore(None)
         self.bus = EventBus(history_limit=settings.event_history_limit)
         if pet is not None:
             self.pet = pet
@@ -714,6 +723,66 @@ class Orchestrator:
         record.updated_at = utc_now()
         self.bus.publish(record.session_id, "task.status", {"status": status})
 
+    def _load_policies(self) -> PoliciesView | None:
+        """Current policies; None when the file is corrupt (callers fail closed)."""
+        try:
+            return self._policies.get()
+        except PolicyError:
+            logger.exception("policy store is unreadable")
+            return None
+
+    def _dnd_active(self) -> bool:
+        try:
+            return self._policies.is_dnd_active()
+        except Exception:  # noqa: BLE001 - unreadable policies fail closed: stay quiet
+            return True
+
+    @staticmethod
+    def _takeover_seen(driver: Any) -> bool:
+        check = getattr(driver, "takeover_detected", None)
+        if not callable(check):
+            return False
+        try:
+            return bool(check())
+        except Exception:  # noqa: BLE001
+            return False
+
+    @staticmethod
+    async def _foreground_app(driver: Any) -> str | None:
+        probe = getattr(driver, "foreground_app", None)
+        try:
+            if callable(probe):
+                value = probe()
+                if inspect.isawaitable(value):
+                    value = await value
+                return value if isinstance(value, str) and value else None
+            if isinstance(probe, str) and probe:
+                return probe
+            alt = getattr(driver, "foreground_app_name", None)
+            if callable(alt):
+                value = alt()
+                if inspect.isawaitable(value):
+                    value = await value
+                return value if isinstance(value, str) and value else None
+        except Exception:  # noqa: BLE001 - unknown foreground app cannot block by itself
+            return None
+        return None
+
+    async def _takeover_stop(self, record: TaskRecord) -> None:
+        self._inc(record, "takeovers")
+        await self._finish(
+            record,
+            "cancelled",
+            error="user_takeover",
+            message=(
+                "You moved the mouse or typed while Zoro was working, so it stopped "
+                "and handed control back to you."
+            ),
+            summary="You took over, so I stopped.",
+            pet_anim="idle",
+            pet_speech="You took over, so I stopped.",
+        )
+
     async def _pet(
         self,
         record: TaskRecord,
@@ -723,6 +792,10 @@ class Orchestrator:
         duration_ms: int | None = None,
         priority: int | None = None,
     ) -> bool:
+        # Do Not Disturb silences chatter; approval prompts still speak because the task
+        # is blocked on the human.
+        if speech is not None and animation != "waiting_approval" and self._dnd_active():
+            speech = None
         applied = False
         try:
             applied = bool(
@@ -846,6 +919,23 @@ class Orchestrator:
     async def _run_task(self, record: TaskRecord, req: TaskRequest) -> None:
         self._set_status(record, "running")
 
+        # Policies gate everything: a corrupt policy file fails closed before any input.
+        initial_policies = self._load_policies()
+        if initial_policies is None:
+            await self._finish(
+                record,
+                "failed",
+                error="policy_unavailable",
+                message=(
+                    "The policy file could not be read, so Zoro will not act. "
+                    "Fix or remove policies.json and try again."
+                ),
+                pet_anim="oops",
+                pet_speech="My safety policies are unreadable, so I won't act.",
+            )
+            return
+        watch = bool(req.watch) if req.watch is not None else initial_policies.watch_mode
+
         if self._desktop_factory is not None:
             driver = self._desktop_factory(req, self.settings)
         elif record.desktop_name == "sim":
@@ -890,6 +980,21 @@ class Orchestrator:
                     pet_speech="Stopped.",
                 )
                 return
+            current_policies = self._load_policies()
+            if current_policies is None:
+                await self._finish(
+                    record,
+                    "failed",
+                    error="policy_unavailable",
+                    message=(
+                        "The policy file could not be read, so Zoro stopped before acting."
+                    ),
+                    pet_anim="oops",
+                    pet_speech="My safety policies are unreadable, so I stopped.",
+                )
+                return
+            blocked_apps = list(current_policies.blocked_apps)
+            takeover_guard = current_policies.takeover_on_input
             elapsed = loop.time() - started
             remaining = req.max_seconds - elapsed
             if remaining <= 0:
@@ -945,6 +1050,10 @@ class Orchestrator:
                     pet_anim="oops",
                     pet_speech="I lost my train of thought.",
                 )
+                return
+
+            if takeover_guard and self._takeover_seen(driver):
+                await self._takeover_stop(record)
                 return
 
             steps_used += 1
@@ -1011,65 +1120,93 @@ class Orchestrator:
                         priority=2,
                     )
 
-            # ---- safety gate + act ----
+            # ---- safety gate + preview + act ----
+            findings = assess_actions(runnable) if runnable else []
+            blocked_hits: list[str] = []
+            if runnable and blocked_apps:
+                blocked_hits = blocked_actions_hits(runnable, blocked_apps)
+                if not blocked_hits:
+                    foreground = await self._foreground_app(driver)
+                    if foreground:
+                        blocked_hits = blocked_app_hits(foreground, blocked_apps)
+
+            reasons_by_action: dict[int, list[str]] = {}
+            for finding in findings:
+                bucket = reasons_by_action.setdefault(finding.action_index, [])
+                if finding.reason not in bucket:
+                    bucket.append(finding.reason)
+            needs_approval = bool(findings or turn.pending_safety_checks or watch)
+            preview = [
+                ActionPreview(
+                    index=index,
+                    action=action,
+                    summary=describe_action(action),
+                    risk_reasons=reasons_by_action.get(index, []),
+                    requires_approval=needs_approval and not blocked_hits,
+                    blocked=bool(blocked_hits),
+                )
+                for index, action in enumerate(runnable)
+            ]
+            step.preview = preview
+            self.bus.publish(
+                record.session_id,
+                "actions.preview",
+                {
+                    "step": steps_used,
+                    "watch": watch,
+                    "blocked_apps": blocked_hits,
+                    "preview": [item.model_dump(mode="json") for item in preview],
+                    "pending_safety_checks": turn.pending_safety_checks,
+                },
+            )
+
             approval_state = "none"
             approval_note: str | None = None
             if runnable or turn.pending_safety_checks:
-                findings = assess_actions(runnable)
-                if findings or turn.pending_safety_checks:
-                    approval_budget = max(
-                        0.0,
-                        min(
-                            req.approval_timeout_seconds,
-                            req.max_seconds - (loop.time() - started),
-                        ),
+                if blocked_hits:
+                    # Hard policy stop: no approval can override the app blocklist.
+                    detail = (
+                        "Blocked by policy: "
+                        + ", ".join(blocked_hits)
+                        + " is on the app blocklist."
                     )
-                    outcome, approval_note = await self._request_approval(
-                        record,
-                        req,
-                        runnable,
-                        findings,
-                        turn.pending_safety_checks,
-                        wait_budget=approval_budget,
+                    step.blocked = True
+                    step.results = [ActionResultView(ok=False, detail=detail)] * max(
+                        1, len(runnable)
                     )
-                    if outcome == "cancelled":
-                        await self._finish(
-                            record,
-                            "cancelled",
-                            summary="Task cancelled.",
-                            pet_anim="idle",
-                            pet_speech="Stopped.",
-                        )
-                        return
-                    approval_state = outcome
-
-                if approval_state in ("denied", "timed_out"):
-                    step.approval = approval_state
-                    self._inc(record, "actions_denied", len(runnable))
+                    self._inc(record, "actions_blocked", max(1, len(runnable)))
                     self.bus.publish(
                         record.session_id,
-                        "actions.skipped",
+                        "actions.blocked",
                         {
                             "step": steps_used,
-                            "reason": approval_state,
+                            "reason": "blocked_app",
+                            "blocked_apps": blocked_hits,
                             "actions": runnable,
                         },
                     )
-                    if approval_state == "timed_out":
-                        await self._pet(
-                            record,
-                            "oops",
-                            "No answer in time, so I skipped that.",
-                            duration_ms=3500,
-                            priority=2,
+                    await self._pet(
+                        record, "oops", _short(detail, 160), duration_ms=3500, priority=2
+                    )
+                else:
+                    if needs_approval:
+                        approval_budget = max(
+                            0.0,
+                            min(
+                                req.approval_timeout_seconds,
+                                req.max_seconds - (loop.time() - started),
+                            ),
                         )
-                elif runnable:
-                    if approval_state == "approved":
-                        step.approval = "approved"
-                    step.executed = True
-                    executed_results: list[ActionResultView] = []
-                    for index, action in enumerate(runnable):
-                        if record.cancel_requested:
+                        outcome, approval_note = await self._request_approval(
+                            record,
+                            req,
+                            runnable,
+                            findings,
+                            turn.pending_safety_checks,
+                            wait_budget=approval_budget,
+                            watch=watch,
+                        )
+                        if outcome == "cancelled":
                             await self._finish(
                                 record,
                                 "cancelled",
@@ -1078,27 +1215,68 @@ class Orchestrator:
                                 pet_speech="Stopped.",
                             )
                             return
-                        result = await driver.execute(action)
-                        executed_results.append(
-                            ActionResultView(ok=result.ok, detail=result.detail)
-                        )
-                        self._inc(
-                            record,
-                            "actions_executed" if result.ok else "actions_failed",
-                        )
+                        approval_state = outcome
+
+                    if approval_state in ("denied", "timed_out"):
+                        step.approval = approval_state
+                        self._inc(record, "actions_denied", len(runnable))
                         self.bus.publish(
                             record.session_id,
-                            "action.result",
+                            "actions.skipped",
                             {
                                 "step": steps_used,
-                                "index": index,
-                                "action": action,
-                                "ok": result.ok,
-                                "detail": result.detail,
+                                "reason": approval_state,
+                                "actions": runnable,
                             },
                         )
-                    step.results = executed_results + rejected
-            if not step.executed and rejected:
+                        if approval_state == "timed_out":
+                            await self._pet(
+                                record,
+                                "oops",
+                                "No answer in time, so I skipped that.",
+                                duration_ms=3500,
+                                priority=2,
+                            )
+                    elif runnable:
+                        if approval_state == "approved":
+                            step.approval = "approved"
+                        step.executed = True
+                        executed_results: list[ActionResultView] = []
+                        for index, action in enumerate(runnable):
+                            if record.cancel_requested:
+                                await self._finish(
+                                    record,
+                                    "cancelled",
+                                    summary="Task cancelled.",
+                                    pet_anim="idle",
+                                    pet_speech="Stopped.",
+                                )
+                                return
+                            result = await driver.execute(action)
+                            executed_results.append(
+                                ActionResultView(ok=result.ok, detail=result.detail)
+                            )
+                            self._inc(
+                                record,
+                                "actions_executed" if result.ok else "actions_failed",
+                            )
+                            self.bus.publish(
+                                record.session_id,
+                                "action.result",
+                                {
+                                    "step": steps_used,
+                                    "index": index,
+                                    "action": action,
+                                    "ok": result.ok,
+                                    "detail": result.detail,
+                                },
+                            )
+                            if takeover_guard and self._takeover_seen(driver):
+                                step.results = executed_results
+                                await self._takeover_stop(record)
+                                return
+                        step.results = executed_results + rejected
+            if not step.executed and rejected and not step.blocked:
                 step.results = rejected
 
             # ---- verify completion claim ----
@@ -1225,6 +1403,7 @@ class Orchestrator:
         checks: list[dict[str, str]],
         *,
         wait_budget: float | None = None,
+        watch: bool = False,
     ) -> tuple[str, str | None]:
         """Block until a human approves/denies, the timeout expires, or the task is cancelled."""
         loop = asyncio.get_running_loop()
@@ -1239,6 +1418,10 @@ class Orchestrator:
             reasons.append(
                 "the model flagged a pending safety check that a human must acknowledge"
             )
+        if watch and not findings and not checks:
+            reasons.append(
+                "Watch mode is on: every step needs your approval before Zoro acts"
+            )
         if runnable:
             described = summarize_actions(runnable)
             summary = f"Run {len(runnable)} action(s): " + "; ".join(described[:4])
@@ -1246,13 +1429,20 @@ class Orchestrator:
                 summary += " ..."
         else:
             summary = "Acknowledge the pending safety checks to continue."
+        if watch and not findings and not checks:
+            summary = "Watch mode - " + summary
+        source: str = (
+            "openai_safety_check"
+            if checks
+            else ("watch_mode" if watch and not findings else "policy")
+        )
         view = ApprovalRequestView(
             id=approval_id,
             summary=summary,
             actions=runnable,
             reasons=reasons,
             checks=[PendingSafetyCheck(**check) for check in checks],
-            source="openai_safety_check" if checks else "policy",
+            source=source,
             created_at=utc_now(),
             nonce=nonce,
             fingerprint=fingerprint,

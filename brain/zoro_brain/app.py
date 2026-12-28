@@ -53,6 +53,12 @@ from .models import (
     utc_now,
 )
 from .orchestrator import ApiError, DesktopFactory, Orchestrator, PlannerFactory
+from .policies import (
+    PoliciesResponse,
+    PolicyError,
+    PolicyStore,
+    PolicyUpdateRequest,
+)
 from .routines import (
     RoutineCreateRequest,
     RoutineError,
@@ -91,11 +97,16 @@ def create_app(
     connections: ConnectionStore | None = None,
     history: HistoryStore | None = None,
     routines: RoutineStore | None = None,
+    policies: PolicyStore | None = None,
 ) -> FastAPI:
     """Build the ASGI app. Dependencies can be injected for tests."""
     settings = settings or Settings.from_env()
     if connections is None and settings.data_dir:
         connections = ConnectionStore(settings.data_dir)
+    if policies is None:
+        policies = PolicyStore(
+            Path(settings.data_dir) / "policies.json" if settings.data_dir else None
+        )
     db_path = Path(settings.data_dir) / "zoro.db" if settings.data_dir else None
     owns_history = history is None
     owns_routines = routines is None
@@ -111,6 +122,7 @@ def create_app(
         criteria_suggester=criteria_suggester,
         connections=connections,
         history=history,
+        policies=policies,
     )
     voice_service = VoiceService(
         settings,
@@ -174,6 +186,7 @@ def create_app(
     app.state.orchestrator = orchestrator
     app.state.voice_service = voice_service
     app.state.connections = connections
+    app.state.policies = policies
     app.state.history = history
     app.state.routines = routines
     app.state.routine_scheduler = scheduler
@@ -204,6 +217,12 @@ def create_app(
 
     @app.exception_handler(RoutineError)
     async def _routine_error(_request: Any, exc: RoutineError) -> JSONResponse:
+        return JSONResponse(
+            status_code=exc.status, content=_error_payload(exc.error, exc.message)
+        )
+
+    @app.exception_handler(PolicyError)
+    async def _policy_error(_request: Any, exc: PolicyError) -> JSONResponse:
         return JSONResponse(
             status_code=exc.status, content=_error_payload(exc.error, exc.message)
         )
@@ -326,6 +345,31 @@ def create_app(
         store = _require_connections()
         result = await store.probe(conn_id)
         return ConnectionProbeResponse(connection_id=conn_id, **result)
+
+    # ---- safety policies (blocklist, DND, Watch mode, takeover guard) -------------
+    @app.get("/v1/policies", response_model=PoliciesResponse)
+    async def get_policies() -> PoliciesResponse:
+        return policies.response()
+
+    @app.patch("/v1/policies", response_model=PoliciesResponse)
+    async def update_policies(request: PolicyUpdateRequest) -> PoliciesResponse:
+        patch: dict[str, Any] = {}
+        if "blocked_apps" in request.model_fields_set:
+            patch["blocked_apps"] = request.blocked_apps
+        if "dnd" in request.model_fields_set:
+            if request.dnd is None:
+                raise PolicyError(400, "invalid_policy", "`dnd` cannot be null; send a DND policy object.")
+            patch["dnd"] = request.dnd.model_dump(mode="json")
+        for flag in ("watch_mode", "takeover_on_input", "backups_enabled"):
+            if flag in request.model_fields_set:
+                value = getattr(request, flag)
+                if value is None:
+                    raise PolicyError(400, "invalid_policy", f"`{flag}` cannot be null.")
+                patch[flag] = value
+        if not patch:
+            raise PolicyError(400, "invalid_policy", "No policy fields were provided.")
+        policies.update(patch)
+        return policies.response()
 
     # ---- tasks -------------------------------------------------------------------
     @app.post("/v1/tasks", status_code=201, response_model=CreateTaskResponse)

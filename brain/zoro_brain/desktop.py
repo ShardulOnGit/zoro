@@ -18,6 +18,7 @@ import hashlib
 import io
 import os
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -217,6 +218,12 @@ class SimDesktop:
         self.cursor: tuple[int, int] = (0, 0)
         self.clicks: list[tuple[str, int, int]] = []
         self.action_log: list[dict[str, Any]] = []
+        # Observation surface used by policies and the newer verifier criteria.
+        self.foreground_app = "sim"
+        self.window_title_text = "Sim Desktop"
+        self.running_apps: set[str] = {"sim"}
+        self.clipboard = ""
+        self._takeover = False
 
     # ---- helpers -----------------------------------------------------------------
     def _out(self, text: str) -> None:
@@ -406,6 +413,44 @@ class SimDesktop:
     async def terminal_text(self) -> str | None:
         return "\n".join(self.terminal)
 
+    # ---- observation + takeover simulation (tests) -------------------------------
+    def simulate_user_input(self) -> None:
+        """Simulate the human moving the mouse / typing while a task is running."""
+        self._takeover = True
+
+    def takeover_detected(self) -> bool:
+        return self._takeover
+
+    def foreground_app_name(self) -> str | None:
+        return self.foreground_app
+
+    async def window_title(self) -> str | None:
+        return self.window_title_text
+
+    async def app_running(self, name: str) -> bool | None:
+        key = name.strip().casefold()
+        if key.endswith(".exe"):
+            key = key[:-4]
+        return any(
+            str(app).strip().casefold().removesuffix(".exe") == key
+            for app in self.running_apps
+        )
+
+    async def clipboard_text(self) -> str | None:
+        return self.clipboard
+
+    async def list_dir(self, path: str) -> list[str] | None:
+        base = (path or "").strip().strip("/\\")
+        prefix = "" if base in ("", ".") else base + "/"
+        names: set[str] = set()
+        for name in self.files:
+            if prefix:
+                if name.startswith(prefix):
+                    names.add(name[len(prefix):].split("/")[0])
+            else:
+                names.add(name.split("/")[0])
+        return sorted(names)
+
 
 # --------------------------------------------------------------------------------------
 # Live Windows plane
@@ -530,6 +575,8 @@ class LiveDesktop:
         self._held_keys: list[tuple[int, bool]] = []
         self._held_buttons: list[str] = []
         self._input_lock = threading.Lock()
+        # Last-input tick right after Zoro's own most recent action (None until it acts).
+        self._input_baseline: int | None = None
 
     # ---- cancellation -------------------------------------------------------------
     def cancel(self) -> None:
@@ -869,9 +916,215 @@ class LiveDesktop:
                 False, "the live desktop driver is only supported on Windows"
             )
         try:
-            return await asyncio.to_thread(self._execute_sync, action)
+            result = await asyncio.to_thread(self._execute_sync, action)
         except Exception as exc:  # noqa: BLE001 - a failed action is data, not a crash
-            return ActionResult(False, f"{type(exc).__name__}: {exc}")
+            result = ActionResult(False, f"{type(exc).__name__}: {exc}")
+        # Snapshot the system's last-input tick right after our own synthetic input, so any
+        # change observed later (between steps) can only come from the human.
+        try:
+            self._input_baseline = await asyncio.to_thread(self._input_tick)
+        except Exception:  # noqa: BLE001
+            pass
+        return result
+
+    # ---- observation: takeover, foreground app, verifier probes --------------------
+    @staticmethod
+    def _input_tick() -> int:
+        if sys.platform != "win32":
+            return 0
+        import ctypes
+        from ctypes import wintypes
+
+        class _LASTINPUTINFO(ctypes.Structure):
+            _fields_ = [("cbSize", wintypes.UINT), ("dwTime", wintypes.DWORD)]
+
+        info = _LASTINPUTINFO()
+        info.cbSize = ctypes.sizeof(_LASTINPUTINFO)
+        if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(info)):
+            return 0
+        return int(info.dwTime)
+
+    def takeover_detected(self) -> bool:
+        """True when the human typed / moved the mouse since Zoro's own last action.
+
+        Detection uses the system last-input tick refreshed immediately after every Zoro
+        action; input that happens *during* a single Zoro action is not distinguishable and
+        is not reported. Until Zoro has acted at least once this returns False.
+        """
+        baseline = self._input_baseline
+        if baseline is None or sys.platform != "win32":
+            return False
+        try:
+            return self._input_tick() != baseline
+        except Exception:  # noqa: BLE001
+            return False
+
+    @staticmethod
+    def _win32_handles() -> tuple[Any, Any]:
+        import ctypes
+
+        return (
+            ctypes.WinDLL("user32", use_last_error=True),
+            ctypes.WinDLL("kernel32", use_last_error=True),
+        )
+
+    def _foreground_title_sync(self) -> str | None:
+        if sys.platform != "win32":
+            return None
+        import ctypes
+        from ctypes import wintypes
+
+        try:
+            user32, _kernel32 = self._win32_handles()
+            user32.GetForegroundWindow.restype = wintypes.HWND
+            hwnd = user32.GetForegroundWindow()
+            if not hwnd:
+                return None
+            user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+            length = int(user32.GetWindowTextLengthW(hwnd))
+            buf = ctypes.create_unicode_buffer(max(1, length + 1))
+            user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+            user32.GetWindowTextW(hwnd, buf, len(buf))
+            return buf.value
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _foreground_app_sync(self) -> str | None:
+        if sys.platform != "win32":
+            return None
+        import ctypes
+        from ctypes import wintypes
+
+        try:
+            user32, kernel32 = self._win32_handles()
+            user32.GetForegroundWindow.restype = wintypes.HWND
+            hwnd = user32.GetForegroundWindow()
+            if not hwnd:
+                return None
+            user32.GetWindowThreadProcessId.argtypes = [
+                wintypes.HWND,
+                ctypes.POINTER(wintypes.DWORD),
+            ]
+            pid = wintypes.DWORD(0)
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if not pid.value:
+                return None
+            kernel32.OpenProcess.restype = wintypes.HANDLE
+            kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+            handle = kernel32.OpenProcess(0x1000, False, pid.value)  # QUERY_LIMITED_INFORMATION
+            if not handle:
+                return None
+            try:
+                buf = ctypes.create_unicode_buffer(32768)
+                size = wintypes.DWORD(len(buf))
+                kernel32.QueryFullProcessImageNameW.argtypes = [
+                    wintypes.HANDLE,
+                    wintypes.DWORD,
+                    wintypes.LPWSTR,
+                    ctypes.POINTER(wintypes.DWORD),
+                ]
+                kernel32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+                if not kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)):
+                    return None
+                return Path(buf.value).name
+            finally:
+                kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+                kernel32.CloseHandle(handle)
+        except Exception:  # noqa: BLE001
+            return None
+
+    def foreground_app(self) -> str | None:
+        """Executable file name of the foreground window (e.g. ``notepad.exe``)."""
+        return self._foreground_app_sync()
+
+    async def window_title(self) -> str | None:
+        return await asyncio.to_thread(self._foreground_title_sync)
+
+    async def clipboard_text(self) -> str | None:
+        if sys.platform != "win32":
+            return None
+        return await asyncio.to_thread(self._clipboard_text_sync)
+
+    @staticmethod
+    def _clipboard_text_sync() -> str | None:
+        import ctypes
+        from ctypes import wintypes
+
+        try:
+            user32, kernel32 = LiveDesktop._win32_handles()
+            user32.OpenClipboard.argtypes = [wintypes.HWND]
+            user32.OpenClipboard.restype = wintypes.BOOL
+            user32.GetClipboardData.argtypes = [wintypes.UINT]
+            user32.GetClipboardData.restype = wintypes.HANDLE
+            kernel32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+            kernel32.GlobalLock.restype = wintypes.LPVOID
+            kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+            kernel32.GlobalUnlock.restype = wintypes.BOOL
+            user32.CloseClipboard.restype = wintypes.BOOL
+            opened = False
+            for _ in range(10):
+                if user32.OpenClipboard(None):
+                    opened = True
+                    break
+                time.sleep(0.02)
+            if not opened:
+                return None
+            try:
+                handle = user32.GetClipboardData(13)  # CF_UNICODETEXT
+                if not handle:
+                    return None
+                pointer = kernel32.GlobalLock(handle)
+                if not pointer:
+                    return None
+                try:
+                    return ctypes.wstring_at(pointer)
+                finally:
+                    kernel32.GlobalUnlock(handle)
+            finally:
+                user32.CloseClipboard()
+        except Exception:  # noqa: BLE001
+            return None
+
+    async def app_running(self, name: str) -> bool | None:
+        if sys.platform != "win32":
+            return None
+        exe = name.strip().replace("/", "\\").split("\\")[-1]
+        if not exe:
+            return None
+        if not exe.casefold().endswith(".exe"):
+            exe += ".exe"
+        if any(ch in exe for ch in ' "&|<>\r\n'):
+            return None
+
+        def _probe() -> bool | None:
+            try:
+                completed = subprocess.run(
+                    ["tasklist", "/FI", f"IMAGENAME eq {exe}", "/NH", "/FO", "CSV"],
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+            except Exception:  # noqa: BLE001
+                return None
+            if completed.returncode != 0:
+                return None
+            return f'"{exe.casefold()}"' in completed.stdout.casefold()
+
+        return await asyncio.to_thread(_probe)
+
+    async def list_dir(self, path: str) -> list[str] | None:
+        target = self._resolve((path or ".").strip() or ".")
+
+        def _list() -> list[str]:
+            try:
+                return sorted(entry.name for entry in target.iterdir())
+            except (FileNotFoundError, NotADirectoryError):
+                return []
+            except OSError:
+                return []
+
+        return await asyncio.to_thread(_list)
 
     # ---- screenshots -------------------------------------------------------------
     def _capture_sync(self) -> bytes:

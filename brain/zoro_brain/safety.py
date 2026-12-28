@@ -227,6 +227,45 @@ def assess_actions(actions: Sequence[dict[str, Any]]) -> list[RiskFinding]:
     return findings
 
 
+def blocked_app_hits(text: str, blocked_apps: Sequence[str]) -> list[str]:
+    """Names from ``blocked_apps`` mentioned in ``text`` (case-insensitive, word-bounded).
+
+    ``.exe`` is optional on both sides: blocking ``banking`` also matches ``banking.exe``.
+    """
+    hits: list[str] = []
+    if not text or not blocked_apps:
+        return hits
+    folded = text.casefold()
+    for raw in blocked_apps:
+        name = str(raw).strip()
+        key = name.casefold()
+        if key.endswith(".exe"):
+            key = key[:-4]
+        if not key:
+            continue
+        pattern = r"(?<![a-z0-9_])" + re.escape(key) + r"(?:\.exe)?(?![a-z0-9_])"
+        if re.search(pattern, folded) and name not in hits:
+            hits.append(name)
+    return hits
+
+
+def blocked_actions_hits(
+    actions: Sequence[dict[str, Any]], blocked_apps: Sequence[str]
+) -> list[str]:
+    """Blocked app names referenced by the batch's typed text (including split typing)."""
+    if not blocked_apps:
+        return []
+    typed = [str(a.get("text") or "") for a in actions if a.get("type") == "type"]
+    if not typed:
+        return []
+    hits: list[str] = []
+    for candidate in (typed, [" ".join(typed)], ["".join(typed)]):
+        for hit in blocked_app_hits(" ".join(candidate) if isinstance(candidate, list) else candidate, blocked_apps):
+            if hit not in hits:
+                hits.append(hit)
+    return hits
+
+
 def _short(text: str, limit: int = 80) -> str:
     flat = " ".join(text.split())
     if len(flat) <= limit:

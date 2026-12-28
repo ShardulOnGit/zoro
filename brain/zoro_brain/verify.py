@@ -7,6 +7,7 @@ against the desktop plane's actual files / terminal output. No criteria means th
 
 from __future__ import annotations
 
+import fnmatch
 import hashlib
 from typing import Any, Sequence
 
@@ -147,6 +148,79 @@ async def _check_one(driver: Any, criterion: Criterion) -> VerificationCheck:
                     if passed
                     else f"output does not contain {_short(expected)!r}"
                 )
+        elif kind == "window_title_contains":
+            getter = getattr(driver, "window_title", None)
+            title = await getter() if getter is not None else None
+            if title is None:
+                passed, detail = (
+                    False,
+                    "the active window title is not available on this desktop driver",
+                )
+            else:
+                passed = expected in _normalize(title)
+                detail = (
+                    f"window title contains {_short(text)!r}"
+                    if passed
+                    else f"window title is {_short(title)!r}"
+                )
+        elif kind == "app_running":
+            probe = getattr(driver, "app_running", None)
+            running = await probe(text.strip()) if probe is not None else None
+            if running is None:
+                passed, detail = (
+                    False,
+                    "process detection is not available on this desktop driver",
+                )
+            else:
+                passed = bool(running)
+                detail = (
+                    f"{text.strip()} is running"
+                    if passed
+                    else f"{text.strip()} is not running"
+                )
+        elif kind == "clipboard_contains":
+            getter = getattr(driver, "clipboard_text", None)
+            content = await getter() if getter is not None else None
+            if content is None:
+                passed, detail = (
+                    False,
+                    "clipboard contents are not available on this desktop driver",
+                )
+            else:
+                passed = expected in _normalize(content)
+                detail = (
+                    f"clipboard contains {_short(text)!r}"
+                    if passed
+                    else f"clipboard does not contain {_short(text)!r}"
+                )
+        elif kind == "dir_contains":
+            lister = getattr(driver, "list_dir", None)
+            if lister is None:
+                passed, detail = (
+                    False,
+                    "directory listing is not available on this desktop driver",
+                )
+            else:
+                entries = await lister(path)
+                if entries is None:
+                    passed, detail = False, f"could not list directory {path}"
+                else:
+                    wanted = text.strip()
+                    if any(ch in wanted for ch in "*?["):
+                        passed = any(
+                            fnmatch.fnmatchcase(name.casefold(), wanted.casefold())
+                            for name in entries
+                        )
+                    else:
+                        passed = any(
+                            name.casefold() == wanted.casefold() for name in entries
+                        )
+                    shown = ", ".join(entries[:8]) + (" ..." if len(entries) > 8 else "")
+                    detail = (
+                        f"directory {path} contains {wanted!r}"
+                        if passed
+                        else f"{wanted!r} not found in {path} ({shown or 'empty'})"
+                    )
         else:  # pragma: no cover - CriterionType is a closed Literal
             passed, detail = False, f"unsupported criterion type: {kind}"
     except PathOutsideWorkspace:

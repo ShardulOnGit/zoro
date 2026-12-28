@@ -30,6 +30,10 @@ CriterionType = Literal[
     "file_equals",
     "file_sha256",
     "terminal_output_contains",
+    "window_title_contains",
+    "app_running",
+    "clipboard_contains",
+    "dir_contains",
 ]
 
 ALLOWED_ACTION_TYPES: frozenset[str] = frozenset(
@@ -92,8 +96,19 @@ class Criterion(BaseModel):
                     raise ValueError(
                         "criterion `file_sha256` requires `text` to be a 64-character hex SHA-256 digest"
                     )
+        elif self.type == "dir_contains":
+            if not self.path or not self.path.strip():
+                raise ValueError("criterion `dir_contains` requires a non-empty `path`")
+            if not (self.text or "").strip():
+                raise ValueError("criterion `dir_contains` requires non-empty `text`")
+        elif self.type == "terminal_output_contains":
+            if not (self.text or "").strip():
+                raise ValueError("criterion `terminal_output_contains` requires non-empty `text`")
         elif self.text is None:
             raise ValueError(f"criterion `{self.type}` requires `text`")
+        elif self.type in ("window_title_contains", "app_running", "clipboard_contains"):
+            if not (self.text or "").strip():
+                raise ValueError(f"criterion `{self.type}` requires non-empty `text`")
         return self
 
     def describe(self) -> str:
@@ -103,6 +118,14 @@ class Criterion(BaseModel):
             return f"{self.path} {self.type.removeprefix('file_')} {self.text!r}"
         if self.type == "file_sha256":
             return f"{self.path} sha256 {self.text!r}"
+        if self.type == "window_title_contains":
+            return f"the active window title contains {self.text!r}"
+        if self.type == "app_running":
+            return f"app {self.text!r} is running"
+        if self.type == "clipboard_contains":
+            return f"clipboard contains {self.text!r}"
+        if self.type == "dir_contains":
+            return f"directory {self.path} contains {self.text!r}"
         return f"{self.path} {self.type.removeprefix('file_')}"
 
 
@@ -131,6 +154,9 @@ class TaskRequest(BaseModel):
     # When true and `success_criteria` is empty, the brain proposes verifiable criteria for the
     # goal before planning (used by voice commands, which arrive without hand-written criteria).
     auto_criteria: bool = False
+    # Watch mode: preview every step in plain English and require human approval before any
+    # action runs (even safe ones). None = use the Watch mode setting from /v1/policies.
+    watch: bool | None = None
     sim_plan: list[SimTurn] | None = Field(default=None, max_length=200)
     initial_files: dict[str, str] | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
@@ -211,7 +237,7 @@ class ApprovalRequestView(BaseModel):
     actions: list[dict[str, Any]]
     reasons: list[str]
     checks: list[PendingSafetyCheck] = Field(default_factory=list)
-    source: Literal["policy", "openai_safety_check"]
+    source: Literal["policy", "openai_safety_check", "watch_mode"]
     created_at: str
     # Spoken approvals must include this per-request phrase (e.g. "amber 42"), so ambient
     # "yes"/"ok" in the room can never approve a destructive action.
@@ -226,14 +252,28 @@ class ActionResultView(BaseModel):
     detail: str
 
 
+class ActionPreview(BaseModel):
+    """Plain-English preview of one proposed action before it runs."""
+
+    index: int
+    action: dict[str, Any]
+    summary: str
+    risk_reasons: list[str] = Field(default_factory=list)
+    requires_approval: bool = False
+    blocked: bool = False
+
+
 class StepView(BaseModel):
     index: int
     say: str | None = None
     actions: list[dict[str, Any]] = Field(default_factory=list)
+    preview: list[ActionPreview] = Field(default_factory=list)
     approval: Literal["none", "approved", "denied", "timed_out"] = "none"
     executed: bool = False
     results: list[ActionResultView] = Field(default_factory=list)
     claim: str | None = None
+    # True when the batch was refused by policy (for example a blocked app) without running.
+    blocked: bool = False
 
 
 class TaskView(BaseModel):
