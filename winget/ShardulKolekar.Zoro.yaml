@@ -1,0 +1,42 @@
+# Winget manifest skeleton for Zoro.
+# Complete this file at release time: fill PackageVersion and each
+# InstallerUrl/InstallerSha256 from the artifacts produced by
+# installer/build_dist.ps1 (dist/zoro-<version>-win-<arch>-portable.zip),
+# then submit via a winget-pkgs pull request. The direct .exe installer
+# (installer/zoro.iss) is the primary channel; the zip entries below cover
+# the portable distribution.
+PackageIdentifier: ShardulKolekar.Zoro
+PackageName: Zoro
+PackageVersion: 0.1.0
+License: MIT
+LicenseUrl: https://github.com/ShardulKolekar/zoro/blob/main/LICENSE
+Publisher: Shardul Kolekar
+Moniker: zoro
+Tags:
+  - ai
+  - desktop-agent
+  - pet
+  - productivity
+ShortDescription: Desktop pet companion with a local brain that plans, acts and verifies desktop tasks.
+Description: |
+  Zoro is a Windows desktop agent: an animated pet companion (Rust) supervised by
+  a tray launcher, backed by a local brain (Python/FastAPI) on 127.0.0.1:7790 that
+  runs a perceive - plan - safety gate - act - verify - report loop. Bring your own
+  OpenAI-compatible key, or use the built-in demo brain with no key at all.
+  Everything stays local: loopback-only APIs, DPAPI-protected vault, no telemetry.
+InstallerType: zip
+NestedInstallerType: portable
+NestedInstallerFiles:
+  - RelativeFilePath: zoro-launcher.exe
+    PortableCommandAlias: zoro-launcher
+  - RelativeFilePath: zoro.exe
+    PortableCommandAlias: zoro
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/ShardulKolekar/zoro/releases/download/v0.1.0/zoro-0.1.0-win-x64-portable.zip
+    InstallerSha256: REPLACE_WITH_SHA256_OF_X64_PORTABLE_ZIP
+  - Architecture: Arm64
+    InstallerUrl: https://github.com/ShardulKolekar/zoro/releases/download/v0.1.0/zoro-0.1.0-win-arm64-portable.zip
+    InstallerSha256: REPLACE_WITH_SHA256_OF_ARM64_PORTABLE_ZIP
+ManifestType: singleton
+ManifestVersion: 1.6.0

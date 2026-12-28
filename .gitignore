@@ -14,3 +14,8 @@ venv/
 *.ppm
 *.log
 .env
+
+# Packaging output (installer\build_dist.ps1)
+/dist/staged/
+/dist/*.zip
+
