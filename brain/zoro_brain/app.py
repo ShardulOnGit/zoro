@@ -58,7 +58,7 @@ from .models import (
     utc_now,
 )
 from .orchestrator import ApiError, DesktopFactory, Orchestrator, PlannerFactory
-from . import perception
+from . import i18n, perception
 from .policies import (
     PoliciesResponse,
     PolicyError,
@@ -296,6 +296,7 @@ def create_app(
                 "ui_unavailable",
                 f"The journal page is missing from the install: {exc}",
             ) from exc
+        html = html.replace("/*ZORO_I18N*/", i18n.catalog_json())
         return HTMLResponse(
             html,
             headers={
@@ -330,6 +331,7 @@ def create_app(
                 "ui_unavailable",
                 f"The {label} page is missing from the install: {exc}",
             ) from exc
+        html = html.replace("/*ZORO_I18N*/", i18n.catalog_json())
         return HTMLResponse(
             html,
             headers={

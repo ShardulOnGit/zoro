@@ -64,10 +64,17 @@
 </head>
 <body>
 <header>
-  <h1>Zoro Setup</h1>
+  <h1 data-i18n="setup.title">Zoro Setup</h1>
   <nav aria-label="Pages">
     <span class="muted" id="health-line">Checking brain&#8230;</span>
-    <a href="/ui/journal">Activity journal</a>
+    <a href="/ui/journal" data-i18n="nav.journal">Activity journal</a>
+    <label class="sr-only" for="lang-select" data-i18n="lang.label">Language</label>
+    <select id="lang-select" aria-label="Language" style="margin-left:10px">
+      <option value="en">English</option>
+      <option value="de">Deutsch</option>
+      <option value="fr">Fran&ccedil;ais</option>
+      <option value="es">Espa&ntilde;ol</option>
+    </select>
   </nav>
 </header>
 <main>
@@ -76,21 +83,21 @@
   <div id="error" class="status err" role="alert" hidden></div>
 
   <section class="card" aria-labelledby="conn-title">
-    <h2 id="conn-title">Model connection</h2>
-    <p class="muted">Bring your own key. Keys are encrypted with Windows DPAPI for your user account and are never shown again after saving.</p>
+    <h2 id="conn-title" data-i18n="setup.conn.title">Model connection</h2>
+    <p class="muted" data-i18n="setup.conn.hint">Bring your own key. Keys are encrypted with Windows DPAPI for your user account and are never shown again after saving.</p>
     <div id="connections" aria-live="polite"></div>
 
-    <h3>Add a connection</h3>
+    <h3 data-i18n="setup.conn.add">Add a connection</h3>
     <form id="conn-form" autocomplete="off">
       <div class="grid">
-        <label class="field" for="conn-kind">Type
+        <label class="field" for="conn-kind"><span data-i18n="setup.conn.type">Type</span>
           <select id="conn-kind" name="kind">
             <option value="openai">OpenAI (API key)</option>
             <option value="openai_compatible">OpenAI-compatible URL</option>
             <option value="demo">Demo brain (no key, simulated desktop)</option>
           </select>
         </label>
-        <label class="field" for="conn-name">Display name
+        <label class="field" for="conn-name"><span data-i18n="setup.conn.name">Display name</span>
           <input id="conn-name" name="name" required maxlength="64" placeholder="My OpenAI key">
         </label>
       </div>
@@ -123,17 +130,17 @@
       </div>
 
       <div class="row">
-        <button type="submit" class="primary" id="conn-save">Save connection</button>
+        <button type="submit" class="primary" id="conn-save" data-i18n="setup.conn.save">Save connection</button>
         <span class="muted" id="conn-hint"></span>
       </div>
     </form>
   </section>
 
   <section class="card" aria-labelledby="safety-title">
-    <h2 id="safety-title">Safety &amp; privacy</h2>
+    <h2 id="safety-title" data-i18n="setup.safety.title">Safety &amp; privacy</h2>
 
-    <h3>App blocklist</h3>
-    <p class="muted">Zoro never sends input while one of these apps is in the foreground or when a planned action mentions them. No approval can override the blocklist.</p>
+    <h3 data-i18n="setup.safety.blocklist">App blocklist</h3>
+    <p class="muted" data-i18n="setup.safety.blocklist.hint">Zoro never sends input while one of these apps is in the foreground or when a planned action mentions them. No approval can override the blocklist.</p>
     <form id="block-form" class="row">
       <label class="sr-only" for="block-input">App or process name</label>
       <input id="block-input" maxlength="80" placeholder="banking.exe" spellcheck="false">
@@ -141,7 +148,7 @@
     </form>
     <div id="blocked-list" aria-live="polite"></div>
 
-    <h3>Do Not Disturb</h3>
+    <h3 data-i18n="setup.safety.dnd">Do Not Disturb</h3>
     <form id="dnd-form" class="row">
       <label class="row" style="margin:0"><input type="checkbox" id="dnd-enabled"> Enabled</label>
       <label class="field" for="dnd-start">From <input type="time" id="dnd-start" required></label>
@@ -150,10 +157,10 @@
       <span class="muted" id="dnd-state"></span>
     </form>
 
-    <h3>Task safety</h3>
+    <h3 data-i18n="setup.safety.tasks">Task safety</h3>
     <label class="check">
       <input type="checkbox" id="p-watch">
-      <span><strong>Watch mode</strong><span class="muted">Preview every step in plain English and approve it before Zoro acts, even for safe actions.</span></span>
+      <span><strong data-i18n="setup.safety.watch">Watch mode</strong><span class="muted">Preview every step in plain English and approve it before Zoro acts, even for safe actions.</span></span>
     </label>
     <label class="check">
       <input type="checkbox" id="p-takeover">
@@ -166,12 +173,47 @@
   </section>
 
   <section class="card" aria-labelledby="routines-title">
-    <h2 id="routines-title">Scheduled routines</h2>
+    <h2 id="routines-title" data-i18n="setup.routines.title">Scheduled routines</h2>
     <p class="muted">Create and edit routines through the API (<code>/v1/routines</code>) or the launcher; run one now from here.</p>
     <div id="routines"></div>
   </section>
 </main>
 <script>
+// ---- i18n: language from ?lang= > saved preference > browser language ----
+window.ZORO_I18N = /*ZORO_I18N*/ || {};
+(function () {
+  "use strict";
+  var supported = Object.keys(window.ZORO_I18N);
+  function pick(code) {
+    var base = (code || "").toLowerCase().split("-")[0];
+    return supported.indexOf(base) !== -1 ? base : null;
+  }
+  function currentLang() {
+    var params = new URLSearchParams(window.location.search);
+    return (
+      pick(params.get("lang")) ||
+      pick(localStorage.getItem("zoro_lang")) ||
+      pick(navigator.language) ||
+      "en"
+    );
+  }
+  function applyLang(lang) {
+    document.documentElement.lang = lang;
+    var table = window.ZORO_I18N[lang] || window.ZORO_I18N.en || {};
+    var nodes = document.querySelectorAll("[data-i18n]");
+    for (var i = 0; i < nodes.length; i++) {
+      var key = nodes[i].getAttribute("data-i18n");
+      if (table[key] !== undefined) nodes[i].textContent = table[key];
+    }
+    var select = document.getElementById("lang-select");
+    if (select) select.value = lang;
+    try { localStorage.setItem("zoro_lang", lang); } catch (e) { /* private mode */ }
+  }
+  applyLang(currentLang());
+  var select = document.getElementById("lang-select");
+  if (select) select.addEventListener("change", function () { applyLang(this.value); });
+})();
+
 (function () {
   "use strict";
   var params = new URLSearchParams(window.location.search);
