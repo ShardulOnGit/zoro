@@ -18,6 +18,13 @@ a = Analysis(
         # Optional voice extra: imported lazily, so the hook may miss it.
         "sounddevice",
         "numpy",
+        # UI Automation perception: imported lazily by zoro_brain.perception.
+        "uiautomation",
+        "comtypes",
+        # Local SAPI text-to-speech: imported lazily by zoro_brain.sapi_tts.
+        "win32com.client",
+        "pythoncom",
+        "pywintypes",
     ],
     hookspath=[],
     hooksconfig={},
