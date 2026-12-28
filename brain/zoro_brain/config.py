@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import Any
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 7790
@@ -79,6 +80,10 @@ class Settings:
     data_dir: str | None = None
     # How often the routine scheduler polls for due routines (seconds).
     routine_poll_seconds: float = 15.0
+    # MCP servers whose tools are offered to the OpenAI planner. Each entry is a dict:
+    # {"name": str, "command": str, "args": [str], "env": {str: str}}. Parsed from the
+    # ZORO_MCP_SERVERS env var (a JSON array); see zoro_brain.mcp.McpServerSpec.
+    mcp_servers: list[dict[str, Any]] = field(default_factory=list)
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -117,4 +122,20 @@ class Settings:
             ),
             data_dir=_env_optional("ZORO_DATA_DIR"),
             routine_poll_seconds=_env_float("ZORO_ROUTINE_POLL_SECONDS", 15.0),
+            mcp_servers=_parse_mcp_servers(_env_optional("ZORO_MCP_SERVERS")),
         )
+
+
+def _parse_mcp_servers(raw: str | None) -> list[dict[str, Any]]:
+    """Parse the ZORO_MCP_SERVERS JSON array; invalid entries are skipped."""
+    import json
+
+    if not raw:
+        return []
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        return []
+    if not isinstance(data, list):
+        return []
+    return [item for item in data if isinstance(item, dict)]

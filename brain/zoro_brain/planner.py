@@ -34,6 +34,9 @@ class PlannerTurn:
     actions: list[dict[str, Any]] = field(default_factory=list)
     claim: str | None = None
     pending_safety_checks: list[dict[str, str]] = field(default_factory=list)
+    # MCP tool calls the planner wants executed (name + arguments); the orchestrator
+    # runs them and reports the outcomes back through StepFeedback.tool_results.
+    tool_calls: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass
@@ -51,6 +54,9 @@ class StepFeedback:
     done: (
         bool  # the orchestrator has finished the task; no more turns will be requested
     )
+    # Outcomes of this step's MCP tool calls, in the order the planner requested them:
+    # {"name": str, "ok": bool, "detail": str}.
+    tool_results: list[dict[str, Any]] = field(default_factory=list)
 
 
 class Planner(Protocol):
@@ -166,21 +172,33 @@ class OpenAIPlanner:
     name = "openai"
 
     def __init__(
-        self, client: Any, *, model: str, timeout_seconds: float = 120.0
+        self,
+        client: Any,
+        *,
+        model: str,
+        timeout_seconds: float = 120.0,
+        extra_tools: list[dict[str, Any]] | None = None,
     ) -> None:
         self._client = client
         self._model = model
         self._timeout = timeout_seconds
+        # Extra OpenAI-style function tools (e.g. MCP server tools) offered alongside
+        # `computer` and `report_done`.
+        self._extra_tools = list(extra_tools or [])
         self._driver: Any = None
         self._previous_response_id: str | None = None
         self._pending_inputs: list[dict[str, Any]] = []
         self._pending_computer: list[tuple[str, list[dict[str, str]]]] = []
         self._pending_report: list[str] = []
         self._pending_unknown: list[tuple[str, str]] = []
+        # (call_id, tool name) for MCP-style function calls, in the order requested.
+        self._pending_mcp: list[tuple[str, str]] = []
         self.turns = 0
 
     def _tools(self) -> list[dict[str, Any]]:
-        return [dict(_COMPUTER_TOOL), dict(_REPORT_DONE_TOOL)]
+        return [dict(_COMPUTER_TOOL), dict(_REPORT_DONE_TOOL)] + [
+            dict(tool) for tool in self._extra_tools
+        ]
 
     async def begin(self, request: TaskRequest, driver: Any) -> None:
         self._driver = driver
@@ -241,6 +259,7 @@ class OpenAIPlanner:
         self._pending_computer = []
         self._pending_report = []
         self._pending_unknown = []
+        self._pending_mcp = []
 
         for item in output:
             item_type = _field(item, "type")
@@ -297,6 +316,22 @@ class OpenAIPlanner:
                     turn.claim = claim if not turn.claim else f"{turn.claim} {claim}"
                     if call_id:
                         self._pending_report.append(call_id)
+                elif name:
+                    # An MCP (or other extra function) tool call: parse its arguments
+                    # and let the orchestrator execute it.
+                    parsed_args: Any = None
+                    if isinstance(arguments, str):
+                        try:
+                            parsed_args = json.loads(arguments)
+                        except Exception:  # noqa: BLE001
+                            parsed_args = None
+                    elif isinstance(arguments, dict):
+                        parsed_args = arguments
+                    if not isinstance(parsed_args, dict):
+                        parsed_args = {}
+                    turn.tool_calls.append({"name": name, "arguments": parsed_args})
+                    if call_id:
+                        self._pending_mcp.append((call_id, name))
                 else:
                     self._pending_unknown.append((call_id, name))
 
@@ -313,6 +348,7 @@ class OpenAIPlanner:
         if (
             turn.claim is None
             and not turn.actions
+            and not turn.tool_calls
             and not turn.pending_safety_checks
             and not self._pending_report
             and not self._pending_unknown
@@ -391,6 +427,23 @@ class OpenAIPlanner:
                 }
             )
 
+        for index, (call_id, name) in enumerate(self._pending_mcp):
+            if index < len(feedback.tool_results):
+                result = feedback.tool_results[index]
+                payload = {
+                    "ok": bool(result.get("ok", False)),
+                    "detail": str(result.get("detail") or ""),
+                }
+            else:
+                payload = {"ok": False, "detail": "no result reported for this call"}
+            items.append(
+                {
+                    "type": "function_call_output",
+                    "call_id": call_id,
+                    "output": json.dumps(payload, ensure_ascii=False),
+                }
+            )
+
         if feedback.retry and feedback.verification is not None:
             failed = [c for c in feedback.verification.checks if not c.passed]
             bullets = (
@@ -421,3 +474,4 @@ class OpenAIPlanner:
         self._pending_computer = []
         self._pending_report = []
         self._pending_unknown = []
+        self._pending_mcp = []

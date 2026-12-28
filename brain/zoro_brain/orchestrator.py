@@ -323,6 +323,7 @@ class Orchestrator:
         history: HistoryStore | None = None,
         policies: PolicyStore | None = None,
         backups: BackupStore | None = None,
+        mcp: Any = None,
     ) -> None:
         self.settings = settings
         self._history = history
@@ -347,6 +348,7 @@ class Orchestrator:
         self._injected_suggester = criteria_suggester
         self._suggester_key: str | None = None
         self._connections = connections
+        self._mcp = mcp
         self._openai_client: Any = None
         self._openai_client_key: str | None = None
         # Single-flight live desktop: one task drives the real mouse/keyboard/screen at a
@@ -649,6 +651,9 @@ class Orchestrator:
             with contextlib.suppress(Exception):
                 await self._criteria_suggester.aclose()
             self._criteria_suggester = None
+        if self._mcp is not None:
+            with contextlib.suppress(Exception):
+                await self._mcp.close_all()
         if self._openai_client is not None:
             with contextlib.suppress(Exception):
                 await self._openai_client.close()
@@ -1267,10 +1272,17 @@ class Orchestrator:
             planner = SimPlanner(req.sim_plan or [])
         else:
             client = await self._get_openai_client()
+            extra_tools: list[dict[str, Any]] = []
+            if self._mcp is not None:
+                try:
+                    extra_tools = await self._mcp.tools()
+                except Exception:  # noqa: BLE001 - MCP failure must not block planning
+                    extra_tools = []
             planner = OpenAIPlanner(
                 client,
                 model=self.credentials().planner_model,
                 timeout_seconds=self.settings.planner_timeout_seconds,
+                extra_tools=extra_tools,
             )
 
         await planner.begin(req, driver)
@@ -1421,6 +1433,42 @@ class Orchestrator:
                 )
                 self._inc(record, "actions_failed")
             self._inc(record, "actions_proposed", len(runnable))
+
+            # ---- execute MCP tool calls the planner requested ----
+            tool_results: list[dict[str, Any]] = []
+            for call in turn.tool_calls:
+                name = str(call.get("name") or "")
+                arguments = call.get("arguments")
+                if not isinstance(arguments, dict):
+                    arguments = {}
+                if self._mcp is None:
+                    outcome = {
+                        "name": name,
+                        "ok": False,
+                        "detail": "No MCP servers are configured.",
+                    }
+                else:
+                    try:
+                        result = await self._mcp.call(name, arguments)
+                        outcome = {
+                            "name": name,
+                            "ok": bool(getattr(result, "ok", False)),
+                            "detail": str(getattr(result, "detail", "") or ""),
+                        }
+                    except Exception as exc:  # noqa: BLE001 - one bad call must not kill the task
+                        outcome = {"name": name, "ok": False, "detail": str(exc)}
+                tool_results.append(outcome)
+                self.bus.publish(
+                    record.session_id,
+                    "mcp.call",
+                    {
+                        "step": steps_used,
+                        "tool": outcome["name"],
+                        "arguments": arguments,
+                        "ok": outcome["ok"],
+                        "detail": outcome["detail"],
+                    },
+                )
 
             if turn.claim is None:
                 if runnable:
@@ -1706,6 +1754,7 @@ class Orchestrator:
                 verified=verified,
                 retry=retry,
                 done=done,
+                tool_results=tool_results,
             )
             try:
                 await planner.submit(feedback)

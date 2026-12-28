@@ -36,6 +36,7 @@ from .config import Settings
 from .connections import ConnectionStore, ConnectionStoreError
 from .events import TERMINAL_EVENT_TYPES
 from .history import HistoryStore
+from .mcp import McpManager
 from .models import (
     ApproveRequest,
     ConnectionCreateRequest,
@@ -100,6 +101,7 @@ def create_app(
     routines: RoutineStore | None = None,
     policies: PolicyStore | None = None,
     backups: Any = None,
+    mcp: Any = None,
 ) -> FastAPI:
     """Build the ASGI app. Dependencies can be injected for tests."""
     settings = settings or Settings.from_env()
@@ -116,6 +118,8 @@ def create_app(
         history = HistoryStore(db_path)
     if routines is None and db_path is not None:
         routines = RoutineStore(db_path)
+    if mcp is None:
+        mcp = McpManager.from_settings(settings)
     orchestrator = Orchestrator(
         settings,
         pet=pet,
@@ -126,6 +130,7 @@ def create_app(
         history=history,
         policies=policies,
         backups=backups,
+        mcp=mcp,
     )
     voice_service = VoiceService(
         settings,
