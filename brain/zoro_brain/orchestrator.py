@@ -18,6 +18,7 @@ import asyncio
 import contextlib
 import hashlib
 import json
+import logging
 import secrets
 import sys
 import uuid
@@ -29,6 +30,7 @@ from .companion import CompanionPet, NullPet
 from .config import Settings
 from .desktop import LiveDesktop, SimDesktop, validate_action
 from .events import TERMINAL_EVENT_TYPES, EventBus
+from .history import HistoryStore
 from .models import (
     ActionResultView,
     ApprovalRequestView,
@@ -65,6 +67,8 @@ from .connections import (
     OpenAICredentials,
     credential_fingerprint,
 )
+
+logger = logging.getLogger("zoro_brain.orchestrator")
 
 PlannerFactory = Callable[[TaskRequest, Any, Settings], Planner]
 DesktopFactory = Callable[[TaskRequest, Settings], Any]
@@ -228,8 +232,10 @@ class Orchestrator:
         desktop_factory: DesktopFactory | None = None,
         criteria_suggester: Any = None,
         connections: ConnectionStore | None = None,
+        history: HistoryStore | None = None,
     ) -> None:
         self.settings = settings
+        self._history = history
         self.bus = EventBus(history_limit=settings.event_history_limit)
         if pet is not None:
             self.pet = pet
@@ -330,9 +336,12 @@ class Orchestrator:
                 raise ApiError(
                     503,
                     "planner_unavailable",
-                    creds.error
-                    or "No OpenAI connection is active: open Connections and add an API key "
-                    "(or activate the demo brain for offline tasks).",
+                    "The OpenAI planner is not configured: "
+                    + (
+                        creds.error
+                        or "no OpenAI connection is active. Open Connections and add an API "
+                        "key (or activate the demo brain for offline tasks)."
+                    ),
                 )
         if not desktop_name:
             raise ApiError(
@@ -771,11 +780,17 @@ class Orchestrator:
                 )
             except asyncio.CancelledError:
                 pass  # the task is ending; the terminal event below must still be published
+        snapshot = record.to_view().model_dump(mode="json")
         self.bus.publish(
             record.session_id,
             _TERMINAL_EVENT.get(status, "task.failed"),
-            {"task": record.to_view().model_dump(mode="json")},
+            {"task": snapshot},
         )
+        if self._history is not None:
+            try:
+                self._history.record(snapshot)
+            except Exception:  # noqa: BLE001 - a journal failure must never fail the task
+                logger.exception("failed to persist task %s to history", record.id)
 
     # ---- the loop -------------------------------------------------------------------
     async def _run(self, record: TaskRecord, req: TaskRequest) -> None:

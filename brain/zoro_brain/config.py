@@ -73,10 +73,12 @@ class Settings:
     daily_task_limit: int = 500
     # Maximum accepted raw audio upload in bytes (enforced while streaming the body).
     max_audio_upload_bytes: int = 10 * 1024 * 1024
-    # Directory holding connections.json / secrets.dat (the DPAPI credential vault).
-    # None disables the vault (env vars only); the server entry point defaults it to
-    # %APPDATA%\Zoro.
+    # Directory holding connections.json / secrets.dat (the DPAPI credential vault) and
+    # the SQLite journal/routines database. None disables them (env vars only); the
+    # server entry point defaults it to %APPDATA%\Zoro.
     data_dir: str | None = None
+    # How often the routine scheduler polls for due routines (seconds).
+    routine_poll_seconds: float = 15.0
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -114,4 +116,5 @@ class Settings:
                 _env_float("ZORO_MAX_AUDIO_UPLOAD_BYTES", float(10 * 1024 * 1024))
             ),
             data_dir=_env_optional("ZORO_DATA_DIR"),
+            routine_poll_seconds=_env_float("ZORO_ROUTINE_POLL_SECONDS", 15.0),
         )

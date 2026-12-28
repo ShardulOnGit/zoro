@@ -22,6 +22,8 @@ import json
 import logging
 import math
 from contextlib import asynccontextmanager
+from datetime import datetime
+from pathlib import Path
 from typing import Any, AsyncIterator, Callable, Literal
 
 from fastapi import FastAPI, Query, Request, WebSocket, WebSocketDisconnect
@@ -33,6 +35,7 @@ from . import __version__
 from .config import Settings
 from .connections import ConnectionStore, ConnectionStoreError
 from .events import TERMINAL_EVENT_TYPES
+from .history import HistoryStore
 from .models import (
     ApproveRequest,
     ConnectionCreateRequest,
@@ -41,6 +44,7 @@ from .models import (
     ConnectionResponse,
     ConnectionUpdateRequest,
     CreateTaskResponse,
+    Criterion,
     HealthResponse,
     TaskRequest,
     TaskView,
@@ -49,6 +53,16 @@ from .models import (
     utc_now,
 )
 from .orchestrator import ApiError, DesktopFactory, Orchestrator, PlannerFactory
+from .routines import (
+    RoutineCreateRequest,
+    RoutineError,
+    RoutineListResponse,
+    RoutineResponse,
+    RoutineRunResponse,
+    RoutineScheduler,
+    RoutineStore,
+    RoutineUpdateRequest,
+)
 from .security import RateLimiter, SecurityMiddleware
 from .voice import Transcriber, VoiceError, VoiceService, match_wake
 
@@ -75,11 +89,20 @@ def create_app(
     transcriber: Transcriber | None = None,
     transcriber_factory: Callable[[Settings], Transcriber] | None = None,
     connections: ConnectionStore | None = None,
+    history: HistoryStore | None = None,
+    routines: RoutineStore | None = None,
 ) -> FastAPI:
     """Build the ASGI app. Dependencies can be injected for tests."""
     settings = settings or Settings.from_env()
     if connections is None and settings.data_dir:
         connections = ConnectionStore(settings.data_dir)
+    db_path = Path(settings.data_dir) / "zoro.db" if settings.data_dir else None
+    owns_history = history is None
+    owns_routines = routines is None
+    if history is None and db_path is not None:
+        history = HistoryStore(db_path)
+    if routines is None and db_path is not None:
+        routines = RoutineStore(db_path)
     orchestrator = Orchestrator(
         settings,
         pet=pet,
@@ -87,6 +110,7 @@ def create_app(
         desktop_factory=desktop_factory,
         criteria_suggester=criteria_suggester,
         connections=connections,
+        history=history,
     )
     voice_service = VoiceService(
         settings,
@@ -95,11 +119,50 @@ def create_app(
         transcriber_factory=transcriber_factory,
     )
 
+    async def _enqueue_routine(routine: dict[str, Any]) -> str:
+        criteria = [
+            Criterion.model_validate(item)
+            for item in (routine.get("success_criteria") or [])
+        ]
+        request = TaskRequest(
+            goal=routine["goal"],
+            planner=routine["planner"],
+            desktop=routine["desktop"],
+            auto_criteria=bool(routine.get("auto_criteria")) and not criteria,
+            success_criteria=criteria,
+            max_steps=int(routine.get("max_steps", 20)),
+            max_seconds=float(routine.get("max_seconds", 240.0)),
+            metadata={
+                "source": "routine",
+                "routine_id": routine["id"],
+                "routine_name": routine["name"],
+            },
+        )
+        view = await orchestrator.create_task(request)
+        return view.id
+
+    scheduler: RoutineScheduler | None = None
+    if routines is not None:
+        scheduler = RoutineScheduler(
+            routines, _enqueue_routine, poll_seconds=settings.routine_poll_seconds
+        )
+
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        yield
-        await app.state.orchestrator.shutdown()
-        await app.state.voice_service.aclose()
+        active_scheduler = app.state.routine_scheduler
+        if active_scheduler is not None:
+            active_scheduler.start()
+        try:
+            yield
+        finally:
+            if active_scheduler is not None:
+                await active_scheduler.stop()
+            await app.state.orchestrator.shutdown()
+            await app.state.voice_service.aclose()
+            if owns_history and history is not None:
+                history.close()
+            if owns_routines and routines is not None:
+                routines.close()
 
     app = FastAPI(
         title="Zoro Brain",
@@ -111,6 +174,9 @@ def create_app(
     app.state.orchestrator = orchestrator
     app.state.voice_service = voice_service
     app.state.connections = connections
+    app.state.history = history
+    app.state.routines = routines
+    app.state.routine_scheduler = scheduler
     # Host/Origin validation + bearer-token auth run before any route or body parsing.
     app.add_middleware(SecurityMiddleware, settings=settings)
     voice_limiter = RateLimiter(settings.voice_per_minute, 60.0)
@@ -132,6 +198,12 @@ def create_app(
     async def _connection_error(
         _request: Any, exc: ConnectionStoreError
     ) -> JSONResponse:
+        return JSONResponse(
+            status_code=exc.status, content=_error_payload(exc.error, exc.message)
+        )
+
+    @app.exception_handler(RoutineError)
+    async def _routine_error(_request: Any, exc: RoutineError) -> JSONResponse:
         return JSONResponse(
             status_code=exc.status, content=_error_payload(exc.error, exc.message)
         )
@@ -296,6 +368,113 @@ def create_app(
     @app.post("/v1/sessions/{session_id}/approve", response_model=TaskView)
     async def approve(session_id: str, request: ApproveRequest) -> TaskView:
         return await orchestrator.approve(session_id, request)
+
+    # ---- activity journal (durable history) ----------------------------------------
+    def _require_history() -> HistoryStore:
+        if history is None:
+            raise ApiError(
+                503,
+                "history_unavailable",
+                "Task history is disabled: start the brain with a data directory "
+                "(ZORO_DATA_DIR or the default %APPDATA%\\Zoro).",
+            )
+        return history
+
+    @app.get("/v1/history")
+    async def list_history(
+        limit: int = Query(default=50, ge=1, le=200),
+        offset: int = Query(default=0, ge=0),
+        status: Literal["completed", "failed", "cancelled", "unverified"]
+        | None = Query(default=None),
+        planner: Literal["sim", "openai"] | None = Query(default=None),
+        q: str | None = Query(default=None, max_length=200),
+    ) -> dict[str, Any]:
+        store = _require_history()
+        page = store.list(
+            limit=limit, offset=offset, status=status, planner=planner, query=q
+        )
+        page["stats"] = store.stats()
+        return page
+
+    @app.get("/v1/history/{task_id}")
+    async def get_history_task(task_id: str) -> dict[str, Any]:
+        store = _require_history()
+        snapshot = store.get(task_id)
+        if snapshot is not None:
+            return snapshot
+        live = orchestrator.try_get(task_id)
+        if live is not None:
+            return live.model_dump(mode="json")
+        raise ApiError(404, "task_not_found", f"No task with id {task_id!r}.")
+
+    # ---- scheduled routines --------------------------------------------------------
+    def _require_routines() -> tuple[RoutineStore, RoutineScheduler]:
+        if routines is None or scheduler is None:
+            raise RoutineError(
+                503,
+                "routines_unavailable",
+                "Routines are disabled: start the brain with a data directory "
+                "(ZORO_DATA_DIR or the default %APPDATA%\\Zoro).",
+            )
+        return routines, scheduler
+
+    @app.get("/v1/routines", response_model=RoutineListResponse)
+    async def list_routines() -> RoutineListResponse:
+        store, sched = _require_routines()
+        return RoutineListResponse(
+            routines=store.list_routines(),
+            server_time=utc_now(),
+            scheduler_running=sched.running,
+            weekday=datetime.now().astimezone().weekday(),
+        )
+
+    @app.post("/v1/routines", status_code=201, response_model=RoutineResponse)
+    async def create_routine(request: RoutineCreateRequest) -> RoutineResponse:
+        store, _sched = _require_routines()
+        payload = request.model_dump(exclude_none=True)
+        if request.success_criteria is not None:
+            payload["success_criteria"] = [
+                item.model_dump(mode="json", exclude_none=True) for item in request.success_criteria
+            ]
+        if request.schedule is not None:
+            payload["schedule"] = request.schedule.model_dump(exclude_none=True)
+        return RoutineResponse(routine=store.create(payload))
+
+    @app.get("/v1/routines/{routine_id}", response_model=RoutineResponse)
+    async def get_routine(routine_id: str) -> RoutineResponse:
+        store, _sched = _require_routines()
+        return RoutineResponse(routine=store.get(routine_id))
+
+    @app.patch("/v1/routines/{routine_id}", response_model=RoutineResponse)
+    async def update_routine(
+        routine_id: str, request: RoutineUpdateRequest
+    ) -> RoutineResponse:
+        store, _sched = _require_routines()
+        patch = request.model_dump(exclude_unset=True)
+        if "success_criteria" in patch and request.success_criteria is not None:
+            patch["success_criteria"] = [
+                item.model_dump(mode="json", exclude_none=True) for item in request.success_criteria
+            ]
+        if "schedule" in patch and request.schedule is not None:
+            patch["schedule"] = request.schedule.model_dump(exclude_none=True)
+        return RoutineResponse(routine=store.update(routine_id, patch))
+
+    @app.delete("/v1/routines/{routine_id}")
+    async def delete_routine(routine_id: str) -> dict[str, Any]:
+        store, _sched = _require_routines()
+        store.delete(routine_id)
+        return {"ok": True}
+
+    @app.post(
+        "/v1/routines/{routine_id}/run-now",
+        status_code=202,
+        response_model=RoutineRunResponse,
+    )
+    async def run_routine_now(routine_id: str) -> RoutineRunResponse:
+        store, sched = _require_routines()
+        store.get(routine_id)  # 404 before touching the scheduler
+        updated = await sched.run_now(routine_id)
+        return RoutineRunResponse(task_id=updated.get("last_task_id"), routine=updated)
 
     # ---- voice -------------------------------------------------------------------
     def _voice_rate_checked() -> JSONResponse | None:
