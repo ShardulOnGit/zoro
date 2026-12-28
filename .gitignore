@@ -1,0 +1,15 @@
+# Rust companion build output
+/target/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+.venv/
+venv/
+
+# Local artefacts
+*.ppm
+*.log
+.env

@@ -1,0 +1,284 @@
+"""FastAPI application for Zoro Brain.
+
+Routes
+------
+GET  /health, /v1/health                  service + planner availability
+POST /v1/tasks                            submit a task (201, runs in the background)
+GET  /v1/tasks                            list tasks (newest first)
+GET  /v1/tasks/{id}                       task snapshot (steps, claim, verification, stats)
+POST /v1/tasks/{id}/cancel                cancel a running / awaiting task
+POST /v1/sessions/{id}/approve            approve or deny a pending safety approval
+WS   /v1/sessions/{id}?after=<seq>        replay events after `after`, then stream live until
+                                          the terminal event, then send `stream.end` and close
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+from contextlib import asynccontextmanager
+from typing import Any, AsyncIterator
+
+from fastapi import FastAPI, Query, WebSocket, WebSocketDisconnect
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel
+
+from . import __version__
+from .config import Settings
+from .events import TERMINAL_EVENT_TYPES
+from .models import (
+    ApproveRequest,
+    CreateTaskResponse,
+    HealthResponse,
+    TaskRequest,
+    TaskView,
+    utc_now,
+)
+from .orchestrator import ApiError, DesktopFactory, Orchestrator, PlannerFactory
+
+
+class TaskListResponse(BaseModel):
+    tasks: list[TaskView]
+
+
+def _error_payload(error: str, message: str, **extra: Any) -> dict[str, Any]:
+    payload: dict[str, Any] = {"ok": False, "error": error, "message": message}
+    payload.update(extra)
+    return payload
+
+
+def create_app(
+    settings: Settings | None = None,
+    *,
+    pet: Any = None,
+    planner_factory: PlannerFactory | None = None,
+    desktop_factory: DesktopFactory | None = None,
+) -> FastAPI:
+    """Build the ASGI app. Dependencies can be injected for tests."""
+    settings = settings or Settings.from_env()
+    orchestrator = Orchestrator(
+        settings,
+        pet=pet,
+        planner_factory=planner_factory,
+        desktop_factory=desktop_factory,
+    )
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        yield
+        await app.state.orchestrator.shutdown()
+
+    app = FastAPI(
+        title="Zoro Brain",
+        version=__version__,
+        description="Streaming desktop-agent orchestrator: perceive, plan, gate, act, verify.",
+        lifespan=lifespan,
+    )
+    app.state.settings = settings
+    app.state.orchestrator = orchestrator
+
+    # ---- error handling ----------------------------------------------------------
+    @app.exception_handler(ApiError)
+    async def _api_error(_request: Any, exc: ApiError) -> JSONResponse:
+        return JSONResponse(
+            status_code=exc.status, content=_error_payload(exc.error, exc.message)
+        )
+
+    @app.exception_handler(RequestValidationError)
+    async def _validation_error(
+        _request: Any, exc: RequestValidationError
+    ) -> JSONResponse:
+        parts: list[str] = []
+        details: list[dict[str, Any]] = []
+        for err in exc.errors()[:8]:
+            loc = ".".join(
+                str(p) for p in err.get("loc", ()) if p not in ("body", "query", "path")
+            )
+            message = str(err.get("msg", "invalid value"))
+            parts.append(f"{loc or 'request'}: {message}")
+            details.append(
+                {
+                    "loc": [str(p) for p in err.get("loc", ())],
+                    "msg": message,
+                    "type": str(err.get("type", "")),
+                }
+            )
+        return JSONResponse(
+            status_code=400,
+            content=_error_payload(
+                "validation_failed",
+                "; ".join(parts) or "Request validation failed.",
+                detail=details,
+            ),
+        )
+
+    @app.exception_handler(Exception)
+    async def _unhandled_error(_request: Any, exc: Exception) -> JSONResponse:
+        return JSONResponse(
+            status_code=500,
+            content=_error_payload("internal_error", f"{type(exc).__name__}: {exc}"),
+        )
+
+    # ---- health ------------------------------------------------------------------
+    @app.get("/health", response_model=HealthResponse)
+    @app.get("/v1/health", response_model=HealthResponse)
+    async def health() -> HealthResponse:
+        return HealthResponse(
+            version=__version__,
+            model=settings.model,
+            planner_available=orchestrator.planner_available(),
+            companion_url=settings.companion_url or None,
+        )
+
+    # ---- tasks -------------------------------------------------------------------
+    @app.post("/v1/tasks", status_code=201, response_model=CreateTaskResponse)
+    async def create_task(request: TaskRequest) -> CreateTaskResponse:
+        view = await orchestrator.create_task(request)
+        return CreateTaskResponse(task=view)
+
+    @app.get("/v1/tasks", response_model=TaskListResponse)
+    async def list_tasks() -> TaskListResponse:
+        return TaskListResponse(tasks=orchestrator.list_tasks())
+
+    @app.get("/v1/tasks/{task_id}", response_model=TaskView)
+    async def get_task(task_id: str) -> TaskView:
+        return orchestrator.get_task(task_id)
+
+    @app.post("/v1/tasks/{task_id}/cancel", response_model=TaskView)
+    async def cancel_task(task_id: str) -> TaskView:
+        return await orchestrator.cancel(task_id)
+
+    @app.post("/v1/sessions/{session_id}/approve", response_model=TaskView)
+    async def approve(session_id: str, request: ApproveRequest) -> TaskView:
+        return await orchestrator.approve(session_id, request)
+
+    # ---- streaming ---------------------------------------------------------------
+    @app.websocket("/v1/sessions/{session_id}")
+    async def session_stream(
+        websocket: WebSocket, session_id: str, after: int = Query(default=0, ge=0)
+    ) -> None:
+        await websocket.accept()
+        orch: Orchestrator = websocket.app.state.orchestrator
+        bus = orch.bus
+        if orch.try_get(session_id) is None:
+            with contextlib.suppress(Exception):
+                await websocket.send_json(
+                    {
+                        "session_id": session_id,
+                        "seq": 0,
+                        "ts": utc_now(),
+                        "type": "error",
+                        "data": {
+                            "error": "session_not_found",
+                            "message": f"No session with id {session_id!r}.",
+                        },
+                    }
+                )
+                await websocket.close(code=4404)
+            return
+
+        queue = bus.subscribe(session_id)
+        last = after
+
+        async def safe_send(payload: dict[str, Any]) -> bool:
+            try:
+                await websocket.send_json(payload)
+                return True
+            except Exception:  # noqa: BLE001 - client went away
+                return False
+
+        async def close_stream() -> None:
+            with contextlib.suppress(Exception):
+                await websocket.close(code=1000)
+
+        async def pump() -> None:
+            nonlocal last
+
+            async def deliver(event: Any) -> bool:
+                nonlocal last
+                if event.seq <= last:
+                    return True
+                if not await safe_send(event.to_dict()):
+                    return False
+                last = event.seq
+                if event.type in TERMINAL_EVENT_TYPES:
+                    await safe_send(
+                        {
+                            "session_id": session_id,
+                            "seq": last,
+                            "ts": utc_now(),
+                            "type": "stream.end",
+                            "data": {"reason": event.type},
+                        }
+                    )
+                    await close_stream()
+                    return False
+                return True
+
+            history = bus.history(session_id)
+            for event in history:
+                if not await deliver(event):
+                    return
+            if history and history[-1].type in TERMINAL_EVENT_TYPES:
+                # The client resumed after the terminal event (e.g. ?after=<terminal seq>), so
+                # nothing live will ever arrive: close the stream now.
+                await safe_send(
+                    {
+                        "session_id": session_id,
+                        "seq": max(last, history[-1].seq),
+                        "ts": utc_now(),
+                        "type": "stream.end",
+                        "data": {"reason": history[-1].type},
+                    }
+                )
+                await close_stream()
+                return
+            while True:
+                event = await queue.get()
+                if not await deliver(event):
+                    return
+
+        async def listen() -> None:
+            while True:
+                try:
+                    raw = await websocket.receive_text()
+                except WebSocketDisconnect:
+                    return
+                except RuntimeError:
+                    return
+                try:
+                    message = json.loads(raw)
+                except Exception:  # noqa: BLE001
+                    message = None
+                if isinstance(message, dict) and message.get("type") == "ping":
+                    ok = await safe_send(
+                        {
+                            "session_id": session_id,
+                            "seq": last,
+                            "ts": utc_now(),
+                            "type": "pong",
+                            "data": {},
+                        }
+                    )
+                    if not ok:
+                        return
+
+        pump_task = asyncio.create_task(pump())
+        listen_task = asyncio.create_task(listen())
+        try:
+            _done, pending = await asyncio.wait(
+                {pump_task, listen_task}, return_when=asyncio.FIRST_COMPLETED
+            )
+            for task in pending:
+                task.cancel()
+            for task in pending:
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await task
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                pump_task.result()
+        finally:
+            bus.unsubscribe(session_id, queue)
+
+    return app

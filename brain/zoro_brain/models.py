@@ -1,0 +1,246 @@
+"""Pydantic request / response models for the Zoro Brain HTTP API."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+TaskStatus = Literal[
+    "queued",
+    "running",
+    "awaiting_approval",
+    "verifying",
+    "completed",
+    "failed",
+    "cancelled",
+    "unverified",
+]
+
+TERMINAL_STATUSES: frozenset[str] = frozenset(
+    {"completed", "failed", "cancelled", "unverified"}
+)
+
+CriterionType = Literal[
+    "file_exists",
+    "file_absent",
+    "file_contains",
+    "file_not_contains",
+    "file_equals",
+    "terminal_output_contains",
+]
+
+ALLOWED_ACTION_TYPES: frozenset[str] = frozenset(
+    {
+        "click",
+        "double_click",
+        "move",
+        "drag",
+        "scroll",
+        "keypress",
+        "type",
+        "wait",
+        "screenshot",
+    }
+)
+
+
+def utc_now() -> str:
+    """ISO-8601 UTC timestamp with millisecond precision."""
+    return (
+        datetime.now(timezone.utc)
+        .isoformat(timespec="milliseconds")
+        .replace("+00:00", "Z")
+    )
+
+
+class PendingSafetyCheck(BaseModel):
+    """A safety check the model asked a human to confirm before its actions run."""
+
+    id: str
+    code: str | None = None
+    message: str | None = None
+
+
+class Criterion(BaseModel):
+    """An independent, machine-checkable definition of task success."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    type: CriterionType
+    path: str | None = Field(default=None, max_length=512)
+    text: str | None = Field(default=None, max_length=20_000)
+
+    @model_validator(mode="after")
+    def _validate(self) -> "Criterion":
+        if self.type.startswith("file_"):
+            if not self.path or not self.path.strip():
+                raise ValueError(f"criterion `{self.type}` requires a non-empty `path`")
+            if (
+                self.type in ("file_contains", "file_not_contains", "file_equals")
+                and self.text is None
+            ):
+                raise ValueError(f"criterion `{self.type}` requires `text`")
+        elif self.text is None:
+            raise ValueError(f"criterion `{self.type}` requires `text`")
+        return self
+
+    def describe(self) -> str:
+        if self.type == "terminal_output_contains":
+            return f"terminal output contains {self.text!r}"
+        if self.type in ("file_contains", "file_not_contains", "file_equals"):
+            return f"{self.path} {self.type.removeprefix('file_')} {self.text!r}"
+        return f"{self.path} {self.type.removeprefix('file_')}"
+
+
+class SimTurn(BaseModel):
+    """One scripted planner turn for the deterministic `sim` planner."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    say: str | None = Field(default=None, max_length=1000)
+    actions: list[dict[str, Any]] = Field(default_factory=list)
+    done: str | None = Field(default=None, max_length=2000)
+    pending_safety_checks: list[PendingSafetyCheck] = Field(default_factory=list)
+    fail: str | None = Field(default=None, max_length=1000)
+
+
+class TaskRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    goal: str = Field(min_length=1, max_length=4000)
+    success_criteria: list[Criterion] = Field(default_factory=list, max_length=20)
+    max_steps: int = Field(default=20, ge=1, le=100)
+    max_seconds: float = Field(default=180.0, gt=0, le=3600)
+    approval_timeout_seconds: float = Field(default=300.0, gt=0, le=3600)
+    planner: Literal["auto", "sim", "openai"] = "auto"
+    desktop: Literal["auto", "sim", "live"] = "auto"
+    sim_plan: list[SimTurn] | None = Field(default=None, max_length=200)
+    initial_files: dict[str, str] | None = None
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _validate(self) -> "TaskRequest":
+        if self.planner == "sim" and not self.sim_plan:
+            raise ValueError("planner `sim` requires a non-empty `sim_plan`")
+        if self.sim_plan is not None and self.planner == "openai":
+            raise ValueError("`sim_plan` cannot be used with planner `openai`")
+        if self.initial_files is not None:
+            if len(self.initial_files) > 24:
+                raise ValueError("`initial_files` supports at most 24 files")
+            for path, content in self.initial_files.items():
+                if (
+                    not path
+                    or len(path) > 64
+                    or any(ch in path for ch in '/\\:*?"<>|')
+                    or path.strip() != path
+                ):
+                    raise ValueError(f"invalid simulated file name: {path!r}")
+                if len(content) > 4000:
+                    raise ValueError(
+                        f"simulated file {path!r} content is limited to 4000 characters"
+                    )
+        return self
+
+    def sim_driver(self) -> "SimDriverRequest":
+        return SimDriverRequest(
+            sim_plan=self.sim_plan or [],
+            initial_files=self.initial_files or {},
+        )
+
+
+class SimDriverRequest(BaseModel):
+    """Internal: how a sim-planner task is wired to its deterministic planner + desktop."""
+
+    sim_plan: list[SimTurn]
+    initial_files: dict[str, str]
+
+
+class ApproveRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    approval_id: str = Field(min_length=1, max_length=80)
+    decision: Literal["approve", "deny"]
+    note: str | None = Field(default=None, max_length=500)
+
+
+class ErrorResponse(BaseModel):
+    ok: Literal[False] = False
+    error: str
+    message: str
+
+
+class VerificationCheck(BaseModel):
+    criterion: Criterion
+    description: str
+    passed: bool
+    detail: str
+
+
+class VerificationResult(BaseModel):
+    status: Literal["verified", "failed", "unverifiable"]
+    checks: list[VerificationCheck] = Field(default_factory=list)
+    summary: str
+
+
+class ApprovalRequestView(BaseModel):
+    id: str
+    summary: str
+    actions: list[dict[str, Any]]
+    reasons: list[str]
+    checks: list[PendingSafetyCheck] = Field(default_factory=list)
+    source: Literal["policy", "openai_safety_check"]
+    created_at: str
+
+
+class ActionResultView(BaseModel):
+    ok: bool
+    detail: str
+
+
+class StepView(BaseModel):
+    index: int
+    say: str | None = None
+    actions: list[dict[str, Any]] = Field(default_factory=list)
+    approval: Literal["none", "approved", "denied", "timed_out"] = "none"
+    executed: bool = False
+    results: list[ActionResultView] = Field(default_factory=list)
+    claim: str | None = None
+
+
+class TaskView(BaseModel):
+    id: str
+    session_id: str
+    goal: str
+    status: TaskStatus
+    planner: str
+    desktop: str
+    created_at: str
+    updated_at: str
+    finished_at: str | None = None
+    steps_used: int
+    max_steps: int
+    max_seconds: float
+    claim: str | None = None
+    verification: VerificationResult | None = None
+    pending_approval: ApprovalRequestView | None = None
+    error: str | None = None
+    error_message: str | None = None
+    summary: str | None = None
+    stats: dict[str, int] = Field(default_factory=dict)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    steps: list[StepView] = Field(default_factory=list)
+
+
+class CreateTaskResponse(BaseModel):
+    task: TaskView
+
+
+class HealthResponse(BaseModel):
+    status: Literal["ok"] = "ok"
+    name: Literal["zoro-brain"] = "zoro-brain"
+    version: str
+    model: str
+    planner_available: dict[str, bool]
+    companion_url: str | None
