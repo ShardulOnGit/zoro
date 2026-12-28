@@ -5,9 +5,11 @@
 
 mod anim;
 mod api;
+mod command;
 mod font;
 mod gfx;
 mod locals;
+mod net;
 mod overlay;
 mod render;
 mod sprites;
@@ -36,8 +38,13 @@ OPTIONS:
 DESKTOP CONTROLS:
     drag                   Move Zoro (stays on screen, topmost)
     click                  Pet Zoro (happy + hearts)
-    right-click            Menu: pause, mute, reset position, quit
+    right-click            Menu: ask Zoro, pause, mute, reset position, quit
     Ctrl+Alt+Z             Toggle pause (Zoro sleeps and ignores API reactions)
+    Ctrl+Alt+Space         Toggle the \"Ask Zoro\" command bar
+
+    BRAIN LINK (command bar + tray \"Ask Zoro\"):
+    ZORO_BRAIN_URL         Brain URL (default http://127.0.0.1:7790)
+    ZORO_BRAIN_TOKEN       Brain auth token (falls back to ZORO_AUTH_TOKEN and <data_dir>/token.txt)
 
 API (localhost only):
     GET  /health                     liveness + version

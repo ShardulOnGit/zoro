@@ -55,6 +55,7 @@ const IDM_PAUSE: u32 = 1;
 const IDM_MUTE: u32 = 2;
 const IDM_RESET_POS: u32 = 3;
 const IDM_QUIT: u32 = 4;
+const IDM_ASK: u32 = 5;
 
 /// Key-down timestamps (last few seconds). No key codes are ever recorded.
 static KEY_TIMES: LazyLock<Mutex<VecDeque<Instant>>> =
@@ -620,9 +621,12 @@ impl Overlay {
                 "Mute speech"
             });
             let reset_label = wide("Reset position");
+            let ask_label = wide("Ask Zoro");
             let quit_label = wide("Quit Zoro");
             let pause_flags = MF_STRING | if paused { MF_CHECKED } else { 0 };
             let mute_flags = MF_STRING | if muted { MF_CHECKED } else { 0 };
+            AppendMenuW(menu, MF_STRING, IDM_ASK as usize, ask_label.as_ptr());
+            AppendMenuW(menu, MF_SEPARATOR, 0, null());
             AppendMenuW(menu, pause_flags, IDM_PAUSE as usize, pause_label.as_ptr());
             AppendMenuW(menu, mute_flags, IDM_MUTE as usize, mute_label.as_ptr());
             AppendMenuW(menu, MF_SEPARATOR, 0, null());
@@ -648,6 +652,7 @@ impl Overlay {
             DestroyMenu(menu);
             let _ = &mut pt;
             match cmd as u32 {
+                IDM_ASK => crate::command::show_bar(),
                 IDM_PAUSE => self.toggle_pause(),
                 IDM_MUTE => self.toggle_mute(),
                 IDM_RESET_POS => self.reset_position(),
@@ -668,6 +673,7 @@ impl Overlay {
             }
             UnregisterHotKey(self.hwnd, HOTKEY_TOGGLE);
             KillTimer(self.hwnd, TIMER_TICK);
+            crate::command::shutdown();
             if self.icon_owned && !self.icon.is_null() {
                 DestroyIcon(self.icon);
             }
@@ -838,6 +844,9 @@ pub fn run(
         overlay.hwnd_slot.store(hwnd as isize, Ordering::SeqCst);
 
         overlay.tray_add();
+        if !crate::command::create() {
+            eprintln!("zoro: the command bar could not be created; Ctrl+Alt+Z and the tray menu still work");
+        }
         let hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook_proc), hinstance, 0);
         if hook.is_null() {
             eprintln!("zoro: low-level keyboard hook unavailable; typing reactions are off");
@@ -872,7 +881,10 @@ pub fn run(
 
         let mut msg: MSG = std::mem::zeroed();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
-            TranslateMessage(&msg);
+            // When the command bar is visible, Tab/Enter navigation belongs to it.
+            if !crate::command::handle_navigation(&msg) {
+                TranslateMessage(&msg);
+            }
             DispatchMessageW(&msg);
         }
         msg.wParam as i32
