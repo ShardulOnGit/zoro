@@ -24,12 +24,13 @@ Zoro is a lightweight pixel-art desktop pet that sits on your Windows desktop an
 
 | Path | What |
 | --- | --- |
-| `src/` | Rust companion: overlay window, sprite/animation engine, local reaction rules, HTTP/WS API |
-| `Cargo.toml`, `Cargo.lock` | companion build (dependencies: `windows-sys`, `serde`, `serde_json`) |
-| `target/release/zoro.exe` | release build of the companion |
-| `brain/zoro_brain/` | Python brain package (`config`, `models`, `events`, `companion`, `safety`, `desktop`, `verify`, `planner`, `orchestrator`, `voice`, `app`, `__main__`) |
-| `brain/tests/` | pytest suite (272 tests; 1–2 desktop-dependent checks skip themselves when screen capture is unavailable) |
-| `brain/pyproject.toml` | brain package metadata / dependencies |
+| `src/` | Rust companion: overlay window, sprite/animation engine, local reaction rules, HTTP/WS API, Ask Zoro command bar (`command.rs`, `net.rs`) and tray launcher (`launcher.rs`) |
+| `Cargo.toml`, `Cargo.lock` | companion + launcher build (dependencies: `windows-sys`, `serde`, `serde_json`) |
+| `target/release/zoro.exe` | release build of the companion (`zoro-launcher.exe` supervises brain + pet) |
+| `LICENSE`, `PRIVACY.md`, `THIRD_PARTY_NOTICES.md` | MIT licence, privacy model and bundled-component notices |
+| `brain/zoro_brain/` | Python brain package (`config`, `models`, `events`, `companion`, `safety`, `desktop`, `verify`, `planner`, `orchestrator`, `voice`, `app`, `cli`, `__main__`) |
+| `brain/tests/` | pytest suite (473 tests; 1-2 desktop-dependent checks skip themselves when screen capture is unavailable) |
+| `brain/pyproject.toml` | brain package metadata / dependencies (`zoro-brain`, `zoro-cli` scripts) |
 
 ## Quick start
 
