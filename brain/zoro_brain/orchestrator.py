@@ -29,6 +29,7 @@ from .models import (
     ActionResultView,
     ApprovalRequestView,
     ApproveRequest,
+    Criterion,
     PendingSafetyCheck,
     StepView,
     TaskRequest,
@@ -52,6 +53,7 @@ from .safety import (
     summarize_actions,
 )
 from .verify import verify_criteria
+from .voice import OpenAICriteriaSuggester
 
 PlannerFactory = Callable[[TaskRequest, Any, Settings], Planner]
 DesktopFactory = Callable[[TaskRequest, Settings], Any]
@@ -121,6 +123,7 @@ class TaskRecord:
     summary: str | None = None
     stats: dict[str, int] = field(default_factory=dict)
     steps: list[StepView] = field(default_factory=list)
+    criteria: list[Criterion] = field(default_factory=list)
     terminal: bool = False
     cancel_requested: bool = False
     runner: asyncio.Task[None] | None = None
@@ -149,6 +152,7 @@ class TaskRecord:
             summary=self.summary,
             stats=dict(self.stats),
             metadata=dict(self.metadata),
+            success_criteria=[item.model_copy(deep=True) for item in self.criteria],
             steps=[step.model_copy(deep=True) for step in self.steps],
         )
 
@@ -163,6 +167,7 @@ class Orchestrator:
         pet: Any = None,
         planner_factory: PlannerFactory | None = None,
         desktop_factory: DesktopFactory | None = None,
+        criteria_suggester: Any = None,
     ) -> None:
         self.settings = settings
         self.bus = EventBus(history_limit=settings.event_history_limit)
@@ -175,6 +180,7 @@ class Orchestrator:
         self.records: dict[str, TaskRecord] = {}
         self._planner_factory = planner_factory
         self._desktop_factory = desktop_factory
+        self._criteria_suggester = criteria_suggester
         self._openai_client: Any = None
 
     # ---- public API ----------------------------------------------------------------
@@ -230,6 +236,14 @@ class Orchestrator:
                 "The live desktop driver requires Windows. Use planner/desktop `sim` with `sim_plan` on this platform.",
             )
 
+        # Spoken (or other criteria-less) goals get model-proposed criteria that the
+        # independent verifier then checks on the real desktop - the planner never
+        # verifies its own work.
+        effective_req = req
+        if req.auto_criteria and not req.success_criteria:
+            criteria = await self._derive_criteria(req.goal)
+            effective_req = req.model_copy(update={"success_criteria": criteria})
+
         now = utc_now()
         task_id = "task_" + uuid.uuid4().hex[:16]
         record = TaskRecord(
@@ -244,6 +258,7 @@ class Orchestrator:
             max_seconds=req.max_seconds,
             metadata=dict(req.metadata),
             stats={key: 0 for key in STAT_KEYS},
+            criteria=list(effective_req.success_criteria),
         )
         self.records[task_id] = record
         self.bus.publish(
@@ -252,7 +267,7 @@ class Orchestrator:
             {"task": record.to_view().model_dump(mode="json")},
         )
         record.runner = asyncio.create_task(
-            self._run(record, req), name=f"zoro-{task_id}"
+            self._run(record, effective_req), name=f"zoro-{task_id}"
         )
         return record.to_view()
 
@@ -318,12 +333,20 @@ class Orchestrator:
         for runner in runners:
             with contextlib.suppress(Exception):
                 await asyncio.wait({runner}, timeout=1.0)
+        if self._criteria_suggester is not None:
+            with contextlib.suppress(Exception):
+                await self._criteria_suggester.aclose()
+            self._criteria_suggester = None
         if self._openai_client is not None:
             with contextlib.suppress(Exception):
                 await self._openai_client.close()
             self._openai_client = None
         with contextlib.suppress(Exception):
             await self.pet.aclose()
+
+    async def openai_client(self) -> Any:
+        """The shared AsyncOpenAI client (used by the planner, voice and criteria helpers)."""
+        return await self._get_openai_client()
 
     # ---- runtime helpers -----------------------------------------------------------
     def _resolve_planes(self, req: TaskRequest) -> tuple[str, str]:
@@ -393,6 +416,45 @@ class Orchestrator:
                 kwargs["base_url"] = self.settings.openai_base_url
             self._openai_client = AsyncOpenAI(**kwargs)
         return self._openai_client
+
+    async def _derive_criteria(self, goal: str) -> list[Criterion]:
+        """Ask the criteria suggester for checkable file criteria for a spoken goal."""
+        suggester = self._criteria_suggester
+        if suggester is None:
+            if not self.settings.openai_api_key:
+                raise ApiError(
+                    503,
+                    "criteria_unavailable",
+                    "`auto_criteria` needs the OpenAI key (for the criteria suggester) or explicit `success_criteria`.",
+                )
+            client = await self._get_openai_client()
+            suggester = OpenAICriteriaSuggester(
+                client,
+                model=self.settings.model,
+                workspace=self.settings.workspace,
+                timeout_seconds=min(self.settings.planner_timeout_seconds, 45.0),
+            )
+            self._criteria_suggester = suggester
+        try:
+            criteria = list(await suggester.suggest(goal))
+        except asyncio.CancelledError:
+            raise
+        except ApiError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise ApiError(
+                502,
+                "criteria_failed",
+                f"Could not work out how to verify that goal: {type(exc).__name__}: {exc}",
+            ) from exc
+        if not criteria:
+            raise ApiError(
+                400,
+                "criteria_required",
+                "No verifiable success criteria could be derived for this goal: the model proposed none "
+                "(the goal may not leave a file result). Ask for a goal with a file outcome, or pass explicit `success_criteria`.",
+            )
+        return criteria
 
     @staticmethod
     def _inc(record: TaskRecord, key: str, amount: int = 1) -> None:

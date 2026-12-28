@@ -116,6 +116,9 @@ class TaskRequest(BaseModel):
     approval_timeout_seconds: float = Field(default=300.0, gt=0, le=3600)
     planner: Literal["auto", "sim", "openai"] = "auto"
     desktop: Literal["auto", "sim", "live"] = "auto"
+    # When true and `success_criteria` is empty, the brain proposes verifiable criteria for the
+    # goal before planning (used by voice commands, which arrive without hand-written criteria).
+    auto_criteria: bool = False
     sim_plan: list[SimTurn] | None = Field(default=None, max_length=200)
     initial_files: dict[str, str] | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
@@ -230,11 +233,25 @@ class TaskView(BaseModel):
     summary: str | None = None
     stats: dict[str, int] = Field(default_factory=dict)
     metadata: dict[str, Any] = Field(default_factory=dict)
+    success_criteria: list[Criterion] = Field(default_factory=list)
     steps: list[StepView] = Field(default_factory=list)
 
 
 class CreateTaskResponse(BaseModel):
     task: TaskView
+
+
+class TranscribeResponse(BaseModel):
+    transcript: str
+
+
+class VoiceTaskResponse(BaseModel):
+    """Result of `POST /v1/voice`: the transcript, the command after the wake word (if any), and the task."""
+
+    transcript: str
+    goal: str | None = None
+    task: TaskView | None = None
+    wake_matched: bool = False
 
 
 class HealthResponse(BaseModel):
@@ -244,3 +261,5 @@ class HealthResponse(BaseModel):
     model: str
     planner_available: dict[str, bool]
     companion_url: str | None
+    voice_available: bool = False
+    stt_model: str = ""

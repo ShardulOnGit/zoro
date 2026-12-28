@@ -3,7 +3,7 @@
 Zoro is a lightweight pixel-art desktop pet that sits on your Windows desktop and acts as the face of a Skydive-style desktop-agent backend.
 
 - **Companion** (`zoro.exe`, native Rust, no runtime): a small cat overlay that reacts to you (hover, typing, idle) and to an agent (think, work, wait for approval, celebrate, oops), with a localhost HTTP + WebSocket API. Single 444 KB executable, system DLLs only, ~12.5 MB working set, 0 ms CPU while idle.
-- **Brain** (`zoro-brain`, Python/FastAPI): a streaming task orchestrator that follows the loop **perceive → plan → safety gate → act → verify → report**. It drives the desktop through the OpenAI Responses `computer` tool (or a deterministic `sim` plane for keyless tests and demos), blocks risky actions on explicit human approval, and never reports a task as `completed` unless independent verification passes every success criterion.
+- **Brain** (`zoro-brain`, Python/FastAPI): a streaming task orchestrator that follows the loop **perceive → plan → safety gate → act → verify → report**. It drives the desktop through the OpenAI Responses `computer` tool (or a deterministic `sim` plane for keyless tests and demos), blocks risky actions on explicit human approval, and never reports a task as `completed` unless independent verification passes every success criterion. It can also **hear you**: speech is transcribed with OpenAI speech-to-text, turned into an auto-verified task, and approval questions can be answered by voice (see [Voice](#voice-hearing-and-speaking-to-zoro)).
 
 ```
                 +------------------------------+          +--------------------------------------+
@@ -27,8 +27,8 @@ Zoro is a lightweight pixel-art desktop pet that sits on your Windows desktop an
 | `src/` | Rust companion: overlay window, sprite/animation engine, local reaction rules, HTTP/WS API |
 | `Cargo.toml`, `Cargo.lock` | companion build (dependencies: `windows-sys`, `serde`, `serde_json`) |
 | `target/release/zoro.exe` | release build of the companion |
-| `brain/zoro_brain/` | Python brain package (`config`, `models`, `events`, `companion`, `safety`, `desktop`, `verify`, `planner`, `orchestrator`, `app`, `__main__`) |
-| `brain/tests/` | pytest suite (205 passed, 2 environment-skipped) |
+| `brain/zoro_brain/` | Python brain package (`config`, `models`, `events`, `companion`, `safety`, `desktop`, `verify`, `planner`, `orchestrator`, `voice`, `app`, `__main__`) |
+| `brain/tests/` | pytest suite (272 tests; 1–2 desktop-dependent checks skip themselves when screen capture is unavailable) |
 | `brain/pyproject.toml` | brain package metadata / dependencies |
 
 ## Quick start
@@ -41,6 +41,12 @@ E:\Projects\zoro\target\release\zoro.exe
 cd E:\Projects\zoro\brain
 $env:OPENAI_API_KEY = "sk-..."          # only needed for real (non-sim) tasks
 python -m zoro_brain                    # http://127.0.0.1:7790  (docs at /docs)
+```
+
+To talk to it instead, start the brain with `--voice` and say "Zoro, create notes.txt with hello" (needs `OPENAI_API_KEY` and the optional `sounddevice` package — see [Voice](#voice-hearing-and-speaking-to-zoro)):
+
+```powershell
+python -m zoro_brain --voice            # API + microphone loop; wake word "zoro"
 ```
 
 Try the keyless deterministic plane (a simulated Windows desktop with a tiny terminal; no API key or network needed):
@@ -167,6 +173,7 @@ Requires Python ≥ 3.11 with `fastapi`, `uvicorn`, `pydantic`, `httpx`, `pillow
 ```powershell
 cd brain
 python -m zoro_brain [--host 127.0.0.1] [--port 7790] [--companion http://127.0.0.1:7788] [--no-pet] [--workspace DIR]
+                      [--voice] [--wake zoro] [--voice-once]
 ```
 
 Environment variables:
@@ -185,6 +192,8 @@ Environment variables:
 | `ZORO_MAX_VERIFY_RETRIES` | `2` | Failed completion claims tolerated before a task ends `unverified` (so up to 3 claims). |
 | `ZORO_EVENT_HISTORY` | `4000` | Events kept per session for WebSocket replay. |
 | `ZORO_WORKSPACE` | current dir | Root for live-desktop file criteria; paths may not escape it (`--workspace` overrides). |
+| `ZORO_STT_MODEL` | `gpt-4o-transcribe` | Speech-to-text model used by `/v1/voice*` and the voice loop. |
+| `ZORO_STT_LANGUAGE` | auto-detect | Optional ISO-639-1 hint (e.g. `en`) for speech-to-text. |
 
 ### How a task runs
 
@@ -216,6 +225,34 @@ Environment variables:
 - `live` plane: file criteria are read from disk relative to the workspace root; paths that escape it (`..`, absolute paths outside) fail. `terminal_output_contains` cannot be satisfied on the live plane (the terminal is not captured), so prefer file criteria for live tasks.
 - `file_contains` / `file_not_contains` / `file_equals` normalise line endings; `file_equals` also accepts a trailing-newline difference.
 
+### Voice: hearing and speaking to Zoro
+
+Zoro can take commands by voice: microphone → speech-to-text → task → the same safety gate, action and verification loop. Spoken commands arrive without hand-written success criteria, so the brain first asks the model for 1–4 independently checkable **file** criteria for the goal (`auto_criteria: true`). If the goal cannot be verified by checking files (for example "open Notepad" or "what is on my screen"), the task is refused with `400 criteria_required` instead of running unverified.
+
+```powershell
+cd E:\Projects\zoro\brain
+python -m pip install sounddevice          # optional extra: python -m pip install -e ".[voice]"
+$env:OPENAI_API_KEY = "sk-..."             # speech-to-text, criteria suggester and planner all need it
+$env:ZORO_WORKSPACE = "E:\Projects\zoro"   # root the live file criteria are checked against
+python -m zoro_brain --voice               # API + microphone loop in one process
+# or, against an already running brain:
+python -m zoro_brain.voice --wake zoro
+```
+
+- **Say "Zoro, create notes.txt with hello"** (wake word `zoro`, alias `zorro`; pass `--wake ""` to accept every utterance as a command). Saying only "Zoro" makes the pet show `listen` ("Yes?") and waits for the next utterance.
+- **Spoken approvals.** When an action needs approval (e.g. typing `delete notes.txt`), the pet shows `wait` with the reason and the loop asks for an answer: say **"approve"**, **"deny"** or **"cancel"**. Negations win ("okay, don't do it" → deny) and unclear answers never approve — the loop asks again (up to 3 questions) and the approval stays pending. A denial is never executed; the disk is checked by the verifier as usual, so a task can end `unverified`, never falsely `completed`.
+- **Following along.** The loop polls the task, prints status changes, and reports the outcome (`Done (verified): ...`, `Not verified: ...`, `Task cancelled.`). The pet reacts exactly as for API tasks (`think → work → waiting_approval → idle → celebrate/oops`); the loop additionally sends `listen` when it hears the wake word alone, `wait` "Please say approve, deny or cancel." for an unclear answer, and `oops` when a task cannot be created.
+- **Microphone tuning.** `python -m zoro_brain.voice --devices` lists input devices; `python -m zoro_brain.voice --calibrate 2` records 2 s of ambient noise and prints a suggested `--threshold`. Endpointing is an energy VAD (default threshold 0.02 RMS; an utterance ends after 800 ms of silence, capped at `--max-seconds` 15 s, blips under 150 ms are ignored). Use `--device <index|name>` to pick a microphone and `--threshold` to tune it. `--once` / `--voice-once` handles one command (including its approval) and exits, for hotkey/script use.
+
+**HTTP voice endpoints** (raw `audio/wav` request body, 16-bit PCM WAV, ≤ 10 MB, ≤ 300 s):
+
+| Method | Path | Description |
+| --- | --- | --- |
+| POST | `/v1/voice/transcribe?language=<iso>` | Speech-to-text only → `{transcript}` (normalised text). Errors: `400 invalid_audio`, `400 empty_transcript`, `413 audio_too_large`, `503 transcriber_unavailable`, `502 transcription_failed`, `504 transcription_failed`. |
+| POST | `/v1/voice?wake=zoro&planner=auto&desktop=auto&language=` | Transcribe, match the wake word (omitted → the whole transcript is the command), then create a task with `auto_criteria: true` → `201 {transcript, goal, task, wake_matched: true}`. Wake word absent → `200 {transcript, wake_matched: false, goal: null, task: null}`; wake word with no command → `400 empty_command`. |
+
+The brain needs `OPENAI_API_KEY` (or an injected transcriber); `/health` reports `voice_available` and `stt_model`. The companion needs no changes — the voice loop calls its normal `/v1/pet/react`.
+
 ### Task request (`POST /v1/tasks`)
 
 Returns `201 {"task": TaskView}`; the task runs in the background.
@@ -223,7 +260,8 @@ Returns `201 {"task": TaskView}`; the task runs in the background.
 ```json
 {
   "goal": "Append ' world' to notes.txt",                // required, 1..4000 chars
-  "success_criteria": [ ... ],                            // up to 20; empty => claims end unverified
+  "success_criteria": [ ... ],                            // up to 20; empty => claims end unverified (unless auto_criteria)
+  "auto_criteria": false,                                 // true + empty criteria => the model proposes 1..4 file criteria first
   "planner": "auto",                                      // auto | sim | openai
   "desktop": "auto",                                      // auto | sim | live
   "sim_plan": [                                           // required for the sim planner; forbidden with planner=openai
@@ -238,10 +276,11 @@ Returns `201 {"task": TaskView}`; the task runs in the background.
 
 - `auto` planner: `sim` when `sim_plan` is present, otherwise `openai` when a key/factory is available, otherwise `503 planner_unavailable`. `ZORO_PLANNER` / `ZORO_DESKTOP` can force a default (`planner=sim` without a `sim_plan` is `400 missing_sim_plan`).
 - `auto` desktop: `sim` for sim tasks, `live` on Windows for OpenAI tasks. `sim` planner + `live` desktop is rejected (`400 invalid_combination`); `openai` planner + `sim` desktop is allowed (useful for testing the planner loop without touching your screen).
+- `auto_criteria: true` with empty `success_criteria` asks the model (Responses API, strict JSON schema) for 1–4 checkable file criteria (`file_exists`, `file_absent`, `file_contains`, `file_not_contains`, `file_equals`; relative workspace paths only, others are dropped). No key → `503 criteria_unavailable`; model proposes nothing → `400 criteria_required`; suggester call fails/times out → `502 criteria_failed`. Explicit `success_criteria` skips the suggester. The proposed criteria are stored on the task and returned as `success_criteria`.
 - `sim_plan` turns: `say`, `actions`, `done` (completion claim), `pending_safety_checks` (`[{id, code, message}]`), or `fail` (simulated planner error). The sim terminal supports `write <file> <text>`, `append <file> <text>`, `delete|rm <file>`, `ls`, `cat <file>`, `echo <text>` — type the command, then press `enter`.
 - Action types accepted from either planner: `click` (`button`: `left|right|wheel|back|forward`), `double_click`, `move`, `drag` (2–64 points), `scroll` (`scroll_x`, `scroll_y` in ±1000), `keypress` (1–8 key names), `type` (≤ 20000 chars), `wait`, `screenshot`.
 
-`TaskView` fields: `id`, `session_id` (equal to the task id), `goal`, `status`, `planner`, `desktop`, `created_at`, `updated_at`, `finished_at`, `steps_used`, `max_steps`, `max_seconds`, `claim`, `verification` (`status`, `checks[]`, `summary`), `pending_approval`, `error`, `error_message`, `summary`, `stats`, `metadata`, `steps[]`.
+`TaskView` fields: `id`, `session_id` (equal to the task id), `goal`, `status`, `planner`, `desktop`, `created_at`, `updated_at`, `finished_at`, `steps_used`, `max_steps`, `max_seconds`, `claim`, `verification` (`status`, `checks[]`, `summary`), `pending_approval`, `error`, `error_message`, `summary`, `stats`, `metadata`, `success_criteria`, `steps[]`.
 
 Statuses: `queued → running → (awaiting_approval → running)* → verifying → completed | failed | cancelled | unverified`.
 `stats` counts: `planner_turns`, `actions_proposed`, `actions_executed`, `actions_failed`, `actions_denied`, `approvals_requested`, `approvals_granted`, `verifications`, `verify_rejections`, `pet_reactions`.
@@ -250,15 +289,17 @@ Statuses: `queued → running → (awaiting_approval → running)* → verifying
 
 | Method | Path | Description |
 | --- | --- | --- |
-| GET | `/health`, `/v1/health` | `{status:"ok", name:"zoro-brain", version, model, planner_available:{sim, openai}, companion_url}` |
+| GET | `/health`, `/v1/health` | `{status:"ok", name:"zoro-brain", version, model, planner_available:{sim, openai}, companion_url, voice_available, stt_model}` |
 | POST | `/v1/tasks` | Submit a task → `201 {task}` |
 | GET | `/v1/tasks` | List tasks, newest first → `{tasks: [...]}` |
 | GET | `/v1/tasks/{id}` | Task snapshot (`TaskView`), including steps, results, claim, verification and stats |
 | POST | `/v1/tasks/{id}/cancel` | Cancel a running or waiting task → `TaskView` (`409 task_not_running` if already terminal) |
 | POST | `/v1/sessions/{id}/approve` | `{approval_id, decision: "approve" \| "deny", note?}` → `TaskView` |
+| POST | `/v1/voice/transcribe` | Raw WAV body → `{transcript}` (see [Voice](#voice-hearing-and-speaking-to-zoro)) |
+| POST | `/v1/voice` | Raw WAV body → transcript + wake word + task (`201`) or ignored speech (`200`) |
 | WS | `/v1/sessions/{id}?after=<seq>` | Replay events with `seq > after`, then stream live; ends with `stream.end` after the terminal event. Unknown session: an `error` message then close code `4404`. Send `{"type":"ping"}` to receive `pong`. |
 
-Error bodies are always `{"ok": false, "error": "<code>", "message": "..."}` (validation failures also include `detail`). Codes: `400 validation_failed`, `400 invalid_combination`, `400 missing_sim_plan`, `404 task_not_found`, `409 no_pending_approval`, `409 approval_mismatch`, `409 approval_already_resolved`, `409 task_not_running`, `503 planner_unavailable`, `503 desktop_unavailable`.
+Error bodies are always `{"ok": false, "error": "<code>", "message": "..."}` (validation failures also include `detail`). Codes: `400 validation_failed`, `400 invalid_combination`, `400 missing_sim_plan`, `400 criteria_required`, `400 invalid_audio`, `400 empty_transcript`, `400 empty_command`, `404 task_not_found`, `409 no_pending_approval`, `409 approval_mismatch`, `409 approval_already_resolved`, `409 task_not_running`, `413 audio_too_large`, `502 criteria_failed`, `502 transcription_failed`, `504 transcription_failed`, `503 planner_unavailable`, `503 desktop_unavailable`, `503 criteria_unavailable`, `503 transcriber_unavailable`.
 
 Event types on the bus (`Event = {session_id, seq, ts, type, data}`):
 `task.created`, `task.status` (`{status}`), `step.started` (`{index, say, actions, pending_safety_checks}`), `planner.say`, `safety.approval_required` (`{approval}`), `safety.approval_resolved` (`{approval_id, decision, note}`), `actions.skipped`, `action.result` (`{step, index, action, ok, detail}`), `verification.started`, `verification.result`, `pet.reaction` (`{animation, speech, applied}`), `task.completed`, `task.failed`, `task.cancelled`, `task.unverified` (each carrying `{task}`). The stream ends with a synthetic `stream.end` (`{reason}`) that repeats the terminal event's `seq`.
@@ -291,7 +332,7 @@ cargo test                    # 39 passed
 
 # Brain
 cd E:\Projects\zoro\brain
-python -m pytest              # 205 passed, 2 skipped (platform/desktop-dependent checks)
+python -m pytest              # 272 tests: 271 passed, 1 skipped here (desktop capture dependent)
 ```
 
 What the brain suite covers:
@@ -299,14 +340,19 @@ What the brain suite covers:
 - `tests/test_api.py` — full HTTP/WS flows on the sim plane: verified completion, every criterion type, false "done" claims rejected (3 claims → `unverified`, never `completed`), claim fixed after feedback, claims without criteria unverifiable, approval approve/deny/timeout, model `pending_safety_checks`, split typed command evasion, risky chords, safe actions never prompt, cancel while waiting/running, planner errors/exhausted/max steps/timeouts, invalid actions, broken pet client, request validation, WebSocket replay/`after`/ping-pong/live approval round-trip.
 - `tests/test_openai_planner.py` — the OpenAI planner loop against a fake Responses client: tool schemas, `previous_response_id` chaining, screenshot payload, safety-check acknowledgement vs. denial, verification feedback loop, plain-text claims, transport/timeout/screenshot failures.
 - `tests/test_units.py` — safety rules and chords, action validation, sim terminal and PNG screenshot, live-desktop key mapping/coordinate mapping/workspace confinement (and a real screenshot when an interactive desktop is available), verifier, event bus, companion HTTP client, settings.
+- `tests/test_voice.py` — WAV helpers and validation, energy endpointing (pre-roll, silence cutoff, `max_ms` cap, blip rejection, flush), wake-word matching, spoken approval parsing (negations, cancel, unknown), `OpenAITranscriber` and `OpenAICriteriaSuggester` request shapes/errors/timeouts against fakes, criteria payload sanitising, `VoiceService`, `/v1/voice*` endpoints (400/503/200 ignored/201 task), `auto_criteria` errors and skip-when-supplied, and the full hands-free `VoiceLoop` against the real ASGI app (command → task → spoken approval → verified `completed`; unclear answer then spoken denial → `unverified`, nothing executed; wake-word filtering; wake-only follow-up; task-creation failure cues).
 
-The brain was also exercised live against the real Rust companion on port 7788 (`smoke_live.py`): 28/28 checks — the companion displayed `wait` with "Okay to proceed? Typed text runs a delete command.", `celebrate` with "Done! Deleted notes.txt." after approval, and `oops` with "Not actually done - I checked. I won't say it's finished." for a rejected false claim.
+The brain was also exercised live against the real Rust companion on port 7788 (`smoke_live.py`): 28/28 checks — the companion displayed `wait` with "Okay to proceed? Typed text runs a delete command.", `celebrate` with "Done! Deleted notes.txt." after approval, and `oops` with "Not actually done - I checked. I won't say it's finished." for a rejected false claim. This smoke run passed again after the voice changes. Live voice checks without a key: `/health` reports `voice_available: false`, `/v1/voice/transcribe` returns `400 invalid_audio` for bad bodies and `503 transcriber_unavailable` for valid WAV, and the microphone is visible to `python -m zoro_brain.voice --devices` / `--calibrate` (capture works; transcription itself needs `OPENAI_API_KEY`).
 
 ## Limitations and notes
 
 - The companion is Windows-only (Win32 overlay + input APIs); the brain itself runs anywhere Python runs, but the `live` desktop driver is Windows-only. Use the `sim` plane on other platforms.
 - Task records and the event history live in memory for the life of the brain process (bounded per-session history for replay). There is no persistence layer yet.
 - The live driver synthesises input on the real desktop: only use it with a real `OPENAI_API_KEY` when you are ready for the model to act on screen, and keep `ZORO_WORKSPACE` pointed at the directory your file criteria should be checked against. Screen capture requires an unlocked, interactive desktop session.
-- Real OpenAI calls were not exercised in this environment (no key); that path is covered by tests with a fake Responses client and fails cleanly (`planner_unavailable` without a key, `planner_error` on API failures).
+- Real OpenAI calls were not exercised in this environment (no key); the planner, speech-to-text and criteria-suggester paths are covered by tests with fake clients and fail cleanly (`planner_unavailable` / `transcriber_unavailable` / `criteria_unavailable` without a key, `planner_error` / `transcription_failed` / `criteria_failed` on API failures).
+- **Voice needs `OPENAI_API_KEY`**: without it `--voice` exits with a message and `/v1/voice*` returns `503 transcriber_unavailable`. Microphone capture additionally needs the optional `sounddevice` package (only the voice *client* uses it; the HTTP API accepts uploaded WAV, so a browser page or hotkey script can record instead).
+- **No text-to-speech yet**: Zoro's replies appear as text bubbles on the pet; it does not speak out loud.
+- **Spoken goals must leave a file result**: the criteria suggester only proposes file checks (`file_exists`, `file_absent`, `file_contains`, `file_not_contains`, `file_equals`) and only relative workspace paths. Goals with no file outcome are rejected with `400 criteria_required` rather than executed without verification. For live use set `ZORO_WORKSPACE` to the folder those files live in.
+- **Wake word is matched on the transcript**, not by an always-on cloud wake engine: the voice loop records one utterance at a time with energy-based endpointing and then transcribes it; background speech that never contains "zoro" is transcribed and ignored (it still costs one transcription call).
 - `terminal_output_contains` is only meaningful on the `sim` plane.
 - The brain's safety gate is a strong guardrail, not a sandbox: it gates known-dangerous typed commands and chords, but semantic effects of arbitrary clicks/typing are ultimately reviewed by the human approving them.

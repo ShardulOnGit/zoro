@@ -9,6 +9,7 @@ DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 7790
 DEFAULT_MODEL = "gpt-6.1-terra"
 DEFAULT_COMPANION_URL = "http://127.0.0.1:7788"
+DEFAULT_STT_MODEL = "gpt-4o-transcribe"
 
 
 def _env(name: str, default: str) -> str:
@@ -53,6 +54,10 @@ class Settings:
     event_history_limit: int = 4000
     # Workspace root used by the live desktop verifier for relative file criteria.
     workspace: str | None = None
+    # Speech-to-text model used by the voice layer (OpenAI Audio Transcriptions API).
+    stt_model: str = DEFAULT_STT_MODEL
+    # Optional ISO-639-1 hint for speech-to-text (e.g. "en"); None lets the model auto-detect.
+    stt_language: str | None = None
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -78,4 +83,6 @@ class Settings:
             max_verify_retries=int(_env_float("ZORO_MAX_VERIFY_RETRIES", 2.0)),
             event_history_limit=int(_env_float("ZORO_EVENT_HISTORY", 4000.0)),
             workspace=_env_optional("ZORO_WORKSPACE"),
+            stt_model=_env("ZORO_STT_MODEL", DEFAULT_STT_MODEL),
+            stt_language=_env_optional("ZORO_STT_LANGUAGE"),
         )

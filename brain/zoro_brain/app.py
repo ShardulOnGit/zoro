@@ -2,12 +2,14 @@
 
 Routes
 ------
-GET  /health, /v1/health                  service + planner availability
+GET  /health, /v1/health                  service + planner + voice availability
 POST /v1/tasks                            submit a task (201, runs in the background)
 GET  /v1/tasks                            list tasks (newest first)
 GET  /v1/tasks/{id}                       task snapshot (steps, claim, verification, stats)
 POST /v1/tasks/{id}/cancel                cancel a running / awaiting task
 POST /v1/sessions/{id}/approve            approve or deny a pending safety approval
+POST /v1/voice/transcribe                 raw WAV body -> {transcript} (speech-to-text)
+POST /v1/voice                            raw WAV body -> transcript, wake word, spoken goal -> task
 WS   /v1/sessions/{id}?after=<seq>        replay events after `after`, then stream live until
                                           the terminal event, then send `stream.end` and close
 """
@@ -18,9 +20,9 @@ import asyncio
 import contextlib
 import json
 from contextlib import asynccontextmanager
-from typing import Any, AsyncIterator
+from typing import Any, AsyncIterator, Callable, Literal
 
-from fastapi import FastAPI, Query, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
@@ -34,9 +36,12 @@ from .models import (
     HealthResponse,
     TaskRequest,
     TaskView,
+    TranscribeResponse,
+    VoiceTaskResponse,
     utc_now,
 )
 from .orchestrator import ApiError, DesktopFactory, Orchestrator, PlannerFactory
+from .voice import Transcriber, VoiceError, VoiceService, match_wake
 
 
 class TaskListResponse(BaseModel):
@@ -55,6 +60,9 @@ def create_app(
     pet: Any = None,
     planner_factory: PlannerFactory | None = None,
     desktop_factory: DesktopFactory | None = None,
+    criteria_suggester: Any = None,
+    transcriber: Transcriber | None = None,
+    transcriber_factory: Callable[[Settings], Transcriber] | None = None,
 ) -> FastAPI:
     """Build the ASGI app. Dependencies can be injected for tests."""
     settings = settings or Settings.from_env()
@@ -63,25 +71,40 @@ def create_app(
         pet=pet,
         planner_factory=planner_factory,
         desktop_factory=desktop_factory,
+        criteria_suggester=criteria_suggester,
+    )
+    voice_service = VoiceService(
+        settings,
+        orchestrator,
+        transcriber=transcriber,
+        transcriber_factory=transcriber_factory,
     )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         yield
         await app.state.orchestrator.shutdown()
+        await app.state.voice_service.aclose()
 
     app = FastAPI(
         title="Zoro Brain",
         version=__version__,
-        description="Streaming desktop-agent orchestrator: perceive, plan, gate, act, verify.",
+        description="Streaming desktop-agent orchestrator: perceive, plan, gate, act, verify. Voice: POST raw WAV to /v1/voice.",
         lifespan=lifespan,
     )
     app.state.settings = settings
     app.state.orchestrator = orchestrator
+    app.state.voice_service = voice_service
 
     # ---- error handling ----------------------------------------------------------
     @app.exception_handler(ApiError)
     async def _api_error(_request: Any, exc: ApiError) -> JSONResponse:
+        return JSONResponse(
+            status_code=exc.status, content=_error_payload(exc.error, exc.message)
+        )
+
+    @app.exception_handler(VoiceError)
+    async def _voice_error(_request: Any, exc: VoiceError) -> JSONResponse:
         return JSONResponse(
             status_code=exc.status, content=_error_payload(exc.error, exc.message)
         )
@@ -130,6 +153,8 @@ def create_app(
             model=settings.model,
             planner_available=orchestrator.planner_available(),
             companion_url=settings.companion_url or None,
+            voice_available=voice_service.available(),
+            stt_model=settings.stt_model,
         )
 
     # ---- tasks -------------------------------------------------------------------
@@ -153,6 +178,65 @@ def create_app(
     @app.post("/v1/sessions/{session_id}/approve", response_model=TaskView)
     async def approve(session_id: str, request: ApproveRequest) -> TaskView:
         return await orchestrator.approve(session_id, request)
+
+    # ---- voice -------------------------------------------------------------------
+    async def _read_audio(request: Request) -> bytes:
+        """Read a raw audio body, refusing obviously oversized uploads before buffering."""
+        declared = request.headers.get("content-length")
+        if declared is not None:
+            with contextlib.suppress(ValueError):
+                if int(declared) > 16 * 1024 * 1024:
+                    raise VoiceError(
+                        413, "audio_too_large", "Audio upload is too large."
+                    )
+        return await request.body()
+
+    @app.post("/v1/voice/transcribe", response_model=TranscribeResponse)
+    async def transcribe_voice(
+        request: Request, language: str | None = Query(default=None, max_length=16)
+    ) -> TranscribeResponse:
+        audio = await _read_audio(request)
+        text = await voice_service.transcribe(audio, language=language)
+        return TranscribeResponse(transcript=text)
+
+    @app.post("/v1/voice")
+    async def voice_task(
+        request: Request,
+        wake: str | None = Query(
+            default=None,
+            max_length=80,
+            description="Wake word the transcript must contain; omitted means any speech is a command.",
+        ),
+        planner: Literal["auto", "sim", "openai"] = Query(default="auto"),
+        desktop: Literal["auto", "sim", "live"] = Query(default="auto"),
+        language: str | None = Query(default=None, max_length=16),
+    ) -> JSONResponse:
+        audio = await _read_audio(request)
+        transcript = await voice_service.transcribe(audio, language=language)
+        goal = match_wake(transcript, wake)
+        if goal is None:
+            payload = VoiceTaskResponse(transcript=transcript, wake_matched=False)
+            return JSONResponse(
+                status_code=200, content=payload.model_dump(mode="json")
+            )
+        if not goal.strip():
+            raise ApiError(
+                400,
+                "empty_command",
+                "The wake word was heard but no command followed it.",
+            )
+        task_request = TaskRequest(
+            goal=goal,
+            planner=planner,
+            desktop=desktop,
+            auto_criteria=True,
+            metadata={"source": "voice"},
+        )
+        view = await orchestrator.create_task(task_request)
+        payload = VoiceTaskResponse(
+            transcript=transcript, goal=goal, task=view, wake_matched=True
+        )
+        return JSONResponse(status_code=201, content=payload.model_dump(mode="json"))
 
     # ---- streaming ---------------------------------------------------------------
     @app.websocket("/v1/sessions/{session_id}")
