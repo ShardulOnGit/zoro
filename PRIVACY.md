@@ -29,9 +29,15 @@ Only when you use a feature that needs it, and only to the service you configure
    that provider.
 2. **Voice transcription** — if you use voice input, the recorded audio is sent to
    the configured speech-to-text provider (OpenAI by default).
-3. **Nothing else.** Zoro has no telemetry, no crash reporting, no analytics, and
+3. **MCP tool calls** — if you configure MCP servers (`ZORO_MCP_SERVERS`), the tool
+   calls the planner makes are sent to those servers. They are local processes you
+   choose; review what each server can do before adding it.
+4. **Nothing else.** Zoro has no telemetry, no crash reporting, no analytics, and
    no phone-home update check. Updates are checked only if you enable them, and
    release artifacts are fetched directly from the release URL you configure.
+
+Text-to-speech (Windows SAPI) is fully local: Zoro's spoken replies are produced on
+your machine and never leave it.
 
 ## Network behaviour
 
