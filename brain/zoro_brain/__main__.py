@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import os
 import sys
 
 import uvicorn
@@ -68,6 +69,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--allow-remote",
         action="store_true",
         help="allow binding a non-loopback address (requires ZORO_AUTH_TOKEN; off by default)",
+    )
+    parser.add_argument(
+        "--log-level",
+        default=None,
+        choices=["DEBUG", "INFO", "WARNING", "ERROR"],
+        help="log level for the brain (default INFO, or ZORO_LOG_LEVEL)",
     )
     return parser
 
@@ -149,6 +156,12 @@ def main(argv: list[str] | None = None) -> int:
         from .connections import default_data_dir
 
         settings.data_dir = str(default_data_dir())
+    from .logging_setup import configure_logging
+
+    log_level = args.log_level or os.environ.get("ZORO_LOG_LEVEL") or "INFO"
+    log_path = configure_logging(settings.data_dir, level=log_level)
+    if log_path is not None:
+        print(f"Zoro brain logging to {log_path}", file=sys.stderr)
     if args.host:
         settings.host = args.host
     if args.port:
