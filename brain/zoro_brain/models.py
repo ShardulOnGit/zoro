@@ -103,10 +103,16 @@ class Criterion(BaseModel):
                 raise ValueError("criterion `dir_contains` requires non-empty `text`")
         elif self.type == "terminal_output_contains":
             if not (self.text or "").strip():
-                raise ValueError("criterion `terminal_output_contains` requires non-empty `text`")
+                raise ValueError(
+                    "criterion `terminal_output_contains` requires non-empty `text`"
+                )
         elif self.text is None:
             raise ValueError(f"criterion `{self.type}` requires `text`")
-        elif self.type in ("window_title_contains", "app_running", "clipboard_contains"):
+        elif self.type in (
+            "window_title_contains",
+            "app_running",
+            "clipboard_contains",
+        ):
             if not (self.text or "").strip():
                 raise ValueError(f"criterion `{self.type}` requires non-empty `text`")
         return self
@@ -274,6 +280,35 @@ class StepView(BaseModel):
     claim: str | None = None
     # True when the batch was refused by policy (for example a blocked app) without running.
     blocked: bool = False
+    # Snapshot taken before this task's first executed action, when backups were enabled.
+    backup_id: str | None = None
+
+
+class ProofItem(BaseModel):
+    description: str
+    passed: bool
+    detail: str
+
+
+class ResultCard(BaseModel):
+    """Human-facing summary of a finished task with its independent proof."""
+
+    status: str
+    headline: str
+    goal: str
+    claim: str | None = None
+    verified: bool = False
+    verification_summary: str | None = None
+    proof: list[ProofItem] = Field(default_factory=list)
+    steps_executed: int = 0
+    undo_available: bool = False
+    backup_id: str | None = None
+    undone_at: str | None = None
+    error: str | None = None
+    error_message: str | None = None
+    summary: str | None = None
+    finished_at: str | None = None
+    next_action: str | None = None
 
 
 class TaskView(BaseModel):
@@ -299,9 +334,26 @@ class TaskView(BaseModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
     success_criteria: list[Criterion] = Field(default_factory=list)
     steps: list[StepView] = Field(default_factory=list)
+    # Workspace backup taken before the first executed action (None when nothing ran or
+    # backups were disabled / too large).
+    backup_id: str | None = None
+    undo_available: bool = False
+    undone_at: str | None = None
+    # Populated for finished tasks; None while a task is still running.
+    result_card: ResultCard | None = None
 
 
 class CreateTaskResponse(BaseModel):
+    task: TaskView
+
+
+class UndoResponse(BaseModel):
+    ok: Literal[True] = True
+    task_id: str
+    backup_id: str
+    restored_files: list[str] = Field(default_factory=list)
+    removed_files: list[str] = Field(default_factory=list)
+    undone_at: str
     task: TaskView
 
 

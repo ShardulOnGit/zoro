@@ -28,7 +28,7 @@ from typing import Any, AsyncIterator, Callable, Literal
 
 from fastapi import FastAPI, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel
 
 from . import __version__
@@ -48,6 +48,7 @@ from .models import (
     HealthResponse,
     TaskRequest,
     TaskView,
+    UndoResponse,
     TranscribeResponse,
     VoiceTaskResponse,
     utc_now,
@@ -98,6 +99,7 @@ def create_app(
     history: HistoryStore | None = None,
     routines: RoutineStore | None = None,
     policies: PolicyStore | None = None,
+    backups: Any = None,
 ) -> FastAPI:
     """Build the ASGI app. Dependencies can be injected for tests."""
     settings = settings or Settings.from_env()
@@ -123,6 +125,7 @@ def create_app(
         connections=connections,
         history=history,
         policies=policies,
+        backups=backups,
     )
     voice_service = VoiceService(
         settings,
@@ -267,6 +270,40 @@ def create_app(
             ),
         )
 
+    # ---- local UI (activity journal) ---------------------------------------------
+    @app.api_route("/ui", methods=["GET", "HEAD"], response_class=HTMLResponse)
+    async def journal_ui() -> HTMLResponse:
+        page = Path(__file__).with_name("static") / "journal.html"
+        try:
+            html = page.read_text(encoding="utf-8")
+        except OSError as exc:
+            raise ApiError(
+                500, "ui_unavailable", f"The journal page is missing from the install: {exc}"
+            ) from exc
+        return HTMLResponse(
+            html,
+            headers={
+                "Cache-Control": "no-store",
+                "Referrer-Policy": "no-referrer",
+                "X-Content-Type-Options": "nosniff",
+                "Content-Security-Policy": (
+                    "default-src 'none'; style-src 'unsafe-inline'; "
+                    "script-src 'unsafe-inline'; connect-src 'self'; "
+                    "img-src 'none'; base-uri 'none'; form-action 'none'; "
+                    "frame-ancestors 'none'"
+                ),
+            },
+        )
+
+    @app.api_route(
+        "/ui/journal",
+        methods=["GET", "HEAD"],
+        response_class=HTMLResponse,
+        include_in_schema=False,
+    )
+    async def journal_alias() -> HTMLResponse:
+        return await journal_ui()
+
     # ---- health ------------------------------------------------------------------
     @app.get("/health", response_model=HealthResponse)
     @app.get("/v1/health", response_model=HealthResponse)
@@ -408,6 +445,10 @@ def create_app(
     @app.post("/v1/tasks/{task_id}/cancel", response_model=TaskView)
     async def cancel_task(task_id: str) -> TaskView:
         return await orchestrator.cancel(task_id)
+
+    @app.post("/v1/tasks/{task_id}/undo", response_model=UndoResponse)
+    async def undo_task(task_id: str) -> UndoResponse:
+        return await orchestrator.undo_task(task_id)
 
     @app.post("/v1/sessions/{session_id}/approve", response_model=TaskView)
     async def approve(session_id: str, request: ApproveRequest) -> TaskView:

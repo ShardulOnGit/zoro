@@ -25,23 +25,29 @@ import sys
 import uuid
 from datetime import datetime, timezone
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Callable
 
+from .backups import BackupStore, BackupTooLarge, apply_snapshot
 from .companion import CompanionPet, NullPet
 from .config import Settings
 from .desktop import LiveDesktop, SimDesktop, validate_action
 from .events import TERMINAL_EVENT_TYPES, EventBus
 from .history import HistoryStore
 from .models import (
+    TERMINAL_STATUSES,
     ActionPreview,
     ActionResultView,
     ApprovalRequestView,
     ApproveRequest,
     Criterion,
     PendingSafetyCheck,
+    ProofItem,
+    ResultCard,
     StepView,
     TaskRequest,
     TaskView,
+    UndoResponse,
     VerificationResult,
     utc_now,
 )
@@ -91,6 +97,7 @@ STAT_KEYS: tuple[str, ...] = (
     "verifications",
     "verify_rejections",
     "pet_reactions",
+    "backups_created",
 )
 
 _TERMINAL_EVENT = {
@@ -169,6 +176,71 @@ class _Approval:
     future: asyncio.Future[tuple[str, str | None]]
 
 
+def make_result_card(view: TaskView) -> ResultCard:
+    """Build the human-facing result card (headline + independent proof) for a task."""
+    verification = view.verification
+    verified = (
+        view.status == "completed"
+        and verification is not None
+        and verification.status == "verified"
+    )
+    proof = [
+        ProofItem(
+            description=check.description,
+            passed=check.passed,
+            detail=check.detail,
+        )
+        for check in (verification.checks if verification is not None else [])
+    ]
+    if view.status == "completed":
+        headline = (
+            view.claim or view.summary or "Task completed and independently verified."
+        )
+    elif view.status == "unverified":
+        headline = (
+            (verification.summary if verification is not None else None)
+            or view.summary
+            or "The task could not be independently verified."
+        )
+    elif view.status == "failed":
+        headline = view.error_message or view.summary or "The task failed."
+    elif view.status == "cancelled":
+        headline = view.summary or "Task cancelled."
+    else:
+        headline = view.summary or f"Task {view.status}."
+    if view.undone_at:
+        headline = "Undone. " + headline
+        next_action = (
+            "This task was undone; the workspace was restored to its earlier state."
+        )
+    elif view.undo_available:
+        next_action = "Undo is available if the result is not what you wanted."
+    elif view.status == "unverified":
+        next_action = "Check the proof below, or retry with clearer success criteria."
+    elif view.status == "failed":
+        next_action = "Read the error above, fix the cause, then try again."
+    else:
+        next_action = None
+    return ResultCard(
+        status=view.status,
+        headline=headline,
+        goal=view.goal,
+        claim=view.claim,
+        verified=verified,
+        verification_summary=verification.summary if verification is not None else None,
+        proof=proof,
+        steps_executed=sum(1 for step in view.steps if step.executed),
+        undo_available=bool(view.undo_available),
+        backup_id=view.backup_id,
+        undone_at=view.undone_at,
+        error=view.error,
+        error_message=view.error_message,
+        summary=view.summary,
+        finished_at=view.finished_at,
+        next_action=next_action,
+    )
+
+
 @dataclass
 class TaskRecord:
     id: str
@@ -199,9 +271,12 @@ class TaskRecord:
     approval: _Approval | None = None
     approval_wait_total: float = 0.0
     driver: Any = None
+    backup_id: str | None = None
+    backup_attempted: bool = False
+    undone_at: str | None = None
 
     def to_view(self) -> TaskView:
-        return TaskView(
+        view = TaskView(
             id=self.id,
             session_id=self.session_id,
             goal=self.goal,
@@ -224,7 +299,13 @@ class TaskRecord:
             metadata=dict(self.metadata),
             success_criteria=[item.model_copy(deep=True) for item in self.criteria],
             steps=[step.model_copy(deep=True) for step in self.steps],
+            backup_id=self.backup_id,
+            undo_available=bool(self.backup_id) and self.undone_at is None,
+            undone_at=self.undone_at,
         )
+        if self.terminal:
+            view.result_card = make_result_card(view)
+        return view
 
 
 class Orchestrator:
@@ -241,10 +322,17 @@ class Orchestrator:
         connections: ConnectionStore | None = None,
         history: HistoryStore | None = None,
         policies: PolicyStore | None = None,
+        backups: BackupStore | None = None,
     ) -> None:
         self.settings = settings
         self._history = history
         self._policies = policies if policies is not None else PolicyStore(None)
+        if backups is not None:
+            self._backups = backups
+        elif settings.data_dir:
+            self._backups = BackupStore(Path(settings.data_dir) / ".zoro" / "backups")
+        else:
+            self._backups = BackupStore(None)
         self.bus = EventBus(history_limit=settings.event_history_limit)
         if pet is not None:
             self.pet = pet
@@ -783,6 +871,229 @@ class Orchestrator:
             pet_speech="You took over, so I stopped.",
         )
 
+    def _publish_backup_skipped(
+        self, record: TaskRecord, step_index: int, reason: str, detail: str
+    ) -> None:
+        self.bus.publish(
+            record.session_id,
+            "backup.skipped",
+            {
+                "task_id": record.id,
+                "step": step_index,
+                "reason": reason,
+                "detail": detail,
+            },
+        )
+
+    async def _backup_before_step(
+        self, record: TaskRecord, step: StepView, driver: Any
+    ) -> None:
+        """Snapshot the workspace once per task, right before its first action runs."""
+        record.backup_attempted = True
+        snapshot = getattr(driver, "snapshot_workspace", None)
+        if not callable(snapshot):
+            return
+        try:
+            files = snapshot()
+            if inspect.isawaitable(files):
+                files = await files
+        except BackupTooLarge as exc:
+            self._publish_backup_skipped(record, step.index, "too_large", str(exc))
+            return
+        except Exception as exc:  # noqa: BLE001 - no backup still allows the action
+            logger.exception("workspace snapshot failed for task %s", record.id)
+            self._publish_backup_skipped(
+                record, step.index, "snapshot_failed", f"{type(exc).__name__}: {exc}"
+            )
+            return
+        if not isinstance(files, dict):
+            return
+        workspace = getattr(driver, "workspace", None)
+        workspace_arg: str | None = None
+        if workspace is not None:
+            try:
+                workspace_arg = str(Path(workspace).resolve())
+            except (OSError, TypeError, ValueError):
+                workspace_arg = None
+        try:
+            info = await asyncio.to_thread(
+                self._backups.create,
+                record.id,
+                step.index,
+                files,
+                workspace=workspace_arg,
+            )
+        except BackupTooLarge as exc:
+            self._publish_backup_skipped(record, step.index, "too_large", str(exc))
+            return
+        except Exception as exc:  # noqa: BLE001 - a failed backup must not crash the task
+            logger.exception("failed to store backup for task %s", record.id)
+            self._publish_backup_skipped(
+                record, step.index, "store_failed", f"{type(exc).__name__}: {exc}"
+            )
+            return
+        record.backup_id = info.id
+        step.backup_id = info.id
+        self._inc(record, "backups_created")
+        self.bus.publish(
+            record.session_id,
+            "backup.created",
+            {
+                "task_id": record.id,
+                "backup_id": info.id,
+                "step": step.index,
+                "file_count": info.file_count,
+                "total_bytes": info.total_bytes,
+            },
+        )
+
+    async def undo_task(self, task_id: str) -> UndoResponse:
+        """Restore the workspace snapshot taken before a finished task's first action."""
+        record = self.records.get(task_id)
+        if record is None:
+            if self._history is None:
+                raise ApiError(404, "task_not_found", f"No task with id {task_id!r}.")
+            snapshot = self._history.get(task_id)
+            if snapshot is None:
+                raise ApiError(404, "task_not_found", f"No task with id {task_id!r}.")
+            if snapshot.get("status") not in TERMINAL_STATUSES:
+                raise ApiError(
+                    409,
+                    "task_running",
+                    "Wait for the task to finish before undoing it.",
+                )
+            if snapshot.get("undone_at"):
+                raise ApiError(
+                    409, "undo_already_done", "This task has already been undone."
+                )
+            backup_id = snapshot.get("backup_id")
+            if not backup_id:
+                raise ApiError(
+                    409,
+                    "undo_unavailable",
+                    "This task has no backup to undo (nothing was executed, backups were off, or the workspace was too large to snapshot).",
+                )
+            info = self._backups.get(backup_id)
+            if info is None:
+                raise ApiError(
+                    409,
+                    "backup_missing",
+                    f"The backup for task {task_id!r} is no longer available.",
+                )
+            if not info.workspace:
+                raise ApiError(
+                    409,
+                    "undo_unavailable",
+                    "This backup has no workspace location to restore.",
+                )
+            try:
+                files = self._backups.read_files(backup_id)
+                restored, removed = await asyncio.to_thread(
+                    apply_snapshot, Path(info.workspace), files
+                )
+            except Exception as exc:  # noqa: BLE001
+                raise ApiError(
+                    500, "undo_failed", f"Could not restore the backup: {exc}"
+                ) from exc
+            view = TaskView.model_validate(snapshot)
+            view.undone_at = utc_now()
+            view.undo_available = False
+            view.result_card = make_result_card(view)
+            stored = view.model_dump(mode="json")
+            try:
+                self._history.record(stored)
+            except Exception:  # noqa: BLE001 - journal failure must not fail the undo
+                logger.exception("failed to update history after undo of %s", task_id)
+            return UndoResponse(
+                task_id=task_id,
+                backup_id=backup_id,
+                restored_files=restored,
+                removed_files=removed,
+                undone_at=view.undone_at,
+                task=view,
+            )
+
+        if not record.terminal:
+            raise ApiError(
+                409, "task_running", "Wait for the task to finish before undoing it."
+            )
+        if record.undone_at:
+            raise ApiError(
+                409, "undo_already_done", "This task has already been undone."
+            )
+        if not record.backup_id:
+            raise ApiError(
+                409,
+                "undo_unavailable",
+                "This task has no backup to undo (nothing was executed, backups were off, or the workspace was too large to snapshot).",
+            )
+        info = self._backups.get(record.backup_id)
+        if info is None:
+            raise ApiError(
+                409,
+                "backup_missing",
+                f"The backup for task {task_id!r} is no longer available.",
+            )
+        try:
+            files = self._backups.read_files(record.backup_id)
+        except Exception as exc:  # noqa: BLE001
+            raise ApiError(
+                409, "backup_missing", f"Could not read the backup: {exc}"
+            ) from exc
+        driver = record.driver
+        restore = (
+            getattr(driver, "restore_workspace", None) if driver is not None else None
+        )
+        try:
+            if callable(restore):
+                outcome = await asyncio.to_thread(restore, files)
+                if inspect.isawaitable(outcome):
+                    outcome = await outcome
+                restored, removed = outcome if outcome else ([], [])
+            elif info.workspace:
+                restored, removed = await asyncio.to_thread(
+                    apply_snapshot, Path(info.workspace), files
+                )
+            else:
+                raise ApiError(
+                    409,
+                    "undo_unavailable",
+                    "This backup has no workspace location to restore.",
+                )
+        except ApiError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise ApiError(
+                500, "undo_failed", f"Could not restore the backup: {exc}"
+            ) from exc
+
+        record.undone_at = utc_now()
+        record.updated_at = record.undone_at
+        view = record.to_view()
+        self.bus.publish(
+            record.session_id,
+            "task.undone",
+            {
+                "task": view.model_dump(mode="json"),
+                "backup_id": record.backup_id,
+                "restored_files": list(restored),
+                "removed_files": list(removed),
+            },
+        )
+        if self._history is not None:
+            try:
+                self._history.record(view.model_dump(mode="json"))
+            except Exception:  # noqa: BLE001 - journal failure must not fail the undo
+                logger.exception("failed to update history after undo of %s", record.id)
+        return UndoResponse(
+            task_id=record.id,
+            backup_id=record.backup_id,
+            restored_files=list(restored),
+            removed_files=list(removed),
+            undone_at=record.undone_at,
+            task=view,
+        )
+
     async def _pet(
         self,
         record: TaskRecord,
@@ -794,7 +1105,11 @@ class Orchestrator:
     ) -> bool:
         # Do Not Disturb silences chatter; approval prompts still speak because the task
         # is blocked on the human.
-        if speech is not None and animation != "waiting_approval" and self._dnd_active():
+        if (
+            speech is not None
+            and animation != "waiting_approval"
+            and self._dnd_active()
+        ):
             speech = None
         applied = False
         try:
@@ -934,7 +1249,9 @@ class Orchestrator:
                 pet_speech="My safety policies are unreadable, so I won't act.",
             )
             return
-        watch = bool(req.watch) if req.watch is not None else initial_policies.watch_mode
+        watch = (
+            bool(req.watch) if req.watch is not None else initial_policies.watch_mode
+        )
 
         if self._desktop_factory is not None:
             driver = self._desktop_factory(req, self.settings)
@@ -1186,7 +1503,11 @@ class Orchestrator:
                         },
                     )
                     await self._pet(
-                        record, "oops", _short(detail, 160), duration_ms=3500, priority=2
+                        record,
+                        "oops",
+                        _short(detail, 160),
+                        duration_ms=3500,
+                        priority=2,
                     )
                 else:
                     if needs_approval:
@@ -1240,6 +1561,11 @@ class Orchestrator:
                     elif runnable:
                         if approval_state == "approved":
                             step.approval = "approved"
+                        if (
+                            current_policies.backups_enabled
+                            and not record.backup_attempted
+                        ):
+                            await self._backup_before_step(record, step, driver)
                         step.executed = True
                         executed_results: list[ActionResultView] = []
                         for index, action in enumerate(runnable):

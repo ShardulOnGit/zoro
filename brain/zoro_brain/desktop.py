@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .backups import apply_snapshot, snapshot_tree
 from .filescan import normalize_text, stream_contains, stream_equals, stream_sha256
 from .models import ALLOWED_ACTION_TYPES
 from .safety import normalize_key
@@ -417,6 +418,18 @@ class SimDesktop:
     def simulate_user_input(self) -> None:
         """Simulate the human moving the mouse / typing while a task is running."""
         self._takeover = True
+
+    # ---- workspace snapshots (Undo) ---------------------------------------------
+    def snapshot_workspace(self) -> dict[str, bytes]:
+        return {name: value.encode("utf-8") for name, value in self.files.items()}
+
+    def restore_workspace(self, files: dict[str, bytes]) -> tuple[list[str], list[str]]:
+        restored = {
+            name: data.decode("utf-8", errors="replace") for name, data in files.items()
+        }
+        removed = sorted(name for name in self.files if name not in restored)
+        self.files = dict(restored)
+        return sorted(restored), removed
 
     def takeover_detected(self) -> bool:
         return self._takeover
@@ -1222,3 +1235,10 @@ class LiveDesktop:
 
     async def terminal_text(self) -> str | None:
         return None
+
+    # ---- workspace snapshots (Undo) ---------------------------------------------
+    def snapshot_workspace(self) -> dict[str, bytes]:
+        return snapshot_tree(self.workspace)
+
+    def restore_workspace(self, files: dict[str, bytes]) -> tuple[list[str], list[str]]:
+        return apply_snapshot(self.workspace, files)

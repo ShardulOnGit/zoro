@@ -21,11 +21,16 @@ import json
 import time
 from collections import deque
 from typing import Any, Callable
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from starlette.datastructures import Headers
 
 LOOPBACK_NAMES = frozenset({"localhost"})
+
+# Local HTML pages opened directly in a browser cannot send an Authorization header, so
+# these GET routes also accept ``?token=<brain token>`` (the page then stores it in
+# sessionStorage and uses the normal bearer header for every API call it makes).
+UI_PATHS = frozenset({"/ui", "/ui/journal"})
 
 
 def _strip_host_port(value: str) -> str:
@@ -178,7 +183,18 @@ class SecurityMiddleware:
             return
 
         expected = self.settings.auth_token
-        if expected and not token_matches(bearer_token(headers), expected):
+        provided = bearer_token(headers)
+        if (
+            not provided
+            and expected
+            and kind == "http"
+            and scope.get("method", "GET").upper() in ("GET", "HEAD")
+            and scope.get("path") in UI_PATHS
+        ):
+            query = parse_qs(scope.get("query_string", b"").decode("latin-1"))
+            values = query.get("token") or []
+            provided = values[0] if values else None
+        if expected and not token_matches(provided, expected):
             if kind == "websocket":
                 await send(
                     {"type": "websocket.close", "code": 4401, "reason": "unauthorized"}
@@ -211,4 +227,5 @@ __all__ = [
     "is_loopback_hostname",
     "is_loopback_origin",
     "token_matches",
+    "UI_PATHS",
 ]
