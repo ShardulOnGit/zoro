@@ -30,7 +30,7 @@ LOOPBACK_NAMES = frozenset({"localhost"})
 # Local HTML pages opened directly in a browser cannot send an Authorization header, so
 # these GET routes also accept ``?token=<brain token>`` (the page then stores it in
 # sessionStorage and uses the normal bearer header for every API call it makes).
-UI_PATHS = frozenset({"/ui", "/ui/journal"})
+UI_PATHS = frozenset({"/ui", "/ui/journal", "/ui/setup"})
 
 
 def _strip_host_port(value: str) -> str:
@@ -189,7 +189,7 @@ class SecurityMiddleware:
             and expected
             and kind == "http"
             and scope.get("method", "GET").upper() in ("GET", "HEAD")
-            and scope.get("path") in UI_PATHS
+            and str(scope.get("path") or "").rstrip("/") in UI_PATHS
         ):
             query = parse_qs(scope.get("query_string", b"").decode("latin-1"))
             values = query.get("token") or []

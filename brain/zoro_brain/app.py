@@ -271,14 +271,21 @@ def create_app(
         )
 
     # ---- local UI (activity journal) ---------------------------------------------
-    @app.api_route("/ui", methods=["GET", "HEAD"], response_class=HTMLResponse)
+    @app.api_route(
+        "/ui",
+        methods=["GET", "HEAD"],
+        response_class=HTMLResponse,
+        include_in_schema=False,
+    )
     async def journal_ui() -> HTMLResponse:
         page = Path(__file__).with_name("static") / "journal.html"
         try:
             html = page.read_text(encoding="utf-8")
         except OSError as exc:
             raise ApiError(
-                500, "ui_unavailable", f"The journal page is missing from the install: {exc}"
+                500,
+                "ui_unavailable",
+                f"The journal page is missing from the install: {exc}",
             ) from exc
         return HTMLResponse(
             html,
@@ -303,6 +310,40 @@ def create_app(
     )
     async def journal_alias() -> HTMLResponse:
         return await journal_ui()
+
+    def _ui_page(filename: str, label: str) -> HTMLResponse:
+        page = Path(__file__).with_name("static") / filename
+        try:
+            html = page.read_text(encoding="utf-8")
+        except OSError as exc:
+            raise ApiError(
+                500,
+                "ui_unavailable",
+                f"The {label} page is missing from the install: {exc}",
+            ) from exc
+        return HTMLResponse(
+            html,
+            headers={
+                "Cache-Control": "no-store",
+                "Referrer-Policy": "no-referrer",
+                "X-Content-Type-Options": "nosniff",
+                "Content-Security-Policy": (
+                    "default-src 'none'; style-src 'unsafe-inline'; "
+                    "script-src 'unsafe-inline'; connect-src 'self'; "
+                    "img-src 'none'; base-uri 'none'; form-action 'none'; "
+                    "frame-ancestors 'none'"
+                ),
+            },
+        )
+
+    @app.api_route(
+        "/ui/setup",
+        methods=["GET", "HEAD"],
+        response_class=HTMLResponse,
+        include_in_schema=False,
+    )
+    async def setup_ui() -> HTMLResponse:
+        return _ui_page("setup.html", "setup")
 
     # ---- health ------------------------------------------------------------------
     @app.get("/health", response_model=HealthResponse)
@@ -395,13 +436,19 @@ def create_app(
             patch["blocked_apps"] = request.blocked_apps
         if "dnd" in request.model_fields_set:
             if request.dnd is None:
-                raise PolicyError(400, "invalid_policy", "`dnd` cannot be null; send a DND policy object.")
+                raise PolicyError(
+                    400,
+                    "invalid_policy",
+                    "`dnd` cannot be null; send a DND policy object.",
+                )
             patch["dnd"] = request.dnd.model_dump(mode="json")
         for flag in ("watch_mode", "takeover_on_input", "backups_enabled"):
             if flag in request.model_fields_set:
                 value = getattr(request, flag)
                 if value is None:
-                    raise PolicyError(400, "invalid_policy", f"`{flag}` cannot be null.")
+                    raise PolicyError(
+                        400, "invalid_policy", f"`{flag}` cannot be null."
+                    )
                 patch[flag] = value
         if not patch:
             raise PolicyError(400, "invalid_policy", "No policy fields were provided.")
@@ -519,7 +566,8 @@ def create_app(
         payload = request.model_dump(exclude_none=True)
         if request.success_criteria is not None:
             payload["success_criteria"] = [
-                item.model_dump(mode="json", exclude_none=True) for item in request.success_criteria
+                item.model_dump(mode="json", exclude_none=True)
+                for item in request.success_criteria
             ]
         if request.schedule is not None:
             payload["schedule"] = request.schedule.model_dump(exclude_none=True)
@@ -538,7 +586,8 @@ def create_app(
         patch = request.model_dump(exclude_unset=True)
         if "success_criteria" in patch and request.success_criteria is not None:
             patch["success_criteria"] = [
-                item.model_dump(mode="json", exclude_none=True) for item in request.success_criteria
+                item.model_dump(mode="json", exclude_none=True)
+                for item in request.success_criteria
             ]
         if "schedule" in patch and request.schedule is not None:
             patch["schedule"] = request.schedule.model_dump(exclude_none=True)

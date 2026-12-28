@@ -1,0 +1,497 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Zoro Setup</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #0f1218; --panel: #181c25; --panel-2: #1f2430; --text: #e8eaf0;
+    --muted: #9aa3b2; --line: #2b3242; --accent: #6ea8fe; --ok: #3fb950;
+    --warn: #d29922; --bad: #f85149; --focus: #ffd166;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f4f6fa; --panel: #ffffff; --panel-2: #eef1f6; --text: #161a22;
+      --muted: #5a6474; --line: #d7dce5; --accent: #1f5fbf; --ok: #1a7f37;
+      --warn: #9a6700; --bad: #cf222e; --focus: #b45309;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 "Segoe UI", system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); }
+  header { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; padding: 16px 24px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  h1 { font-size: 20px; margin: 0; }
+  h2 { font-size: 17px; margin: 0 0 4px; }
+  h3 { font-size: 14px; margin: 14px 0 6px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+  nav a { color: var(--accent); margin-left: 14px; font-weight: 600; }
+  main { max-width: 880px; margin: 0 auto; padding: 20px 24px 64px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px; margin-bottom: 16px; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 8px 0; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+  label.field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+  input, select, textarea, button {
+    font: inherit; color: var(--text); background: var(--panel-2);
+    border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px;
+  }
+  input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent); }
+  button { cursor: pointer; background: var(--panel); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #08101f; font-weight: 600; }
+  button.danger { color: var(--bad); border-color: var(--bad); }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button:disabled { opacity: 0.55; cursor: not-allowed; }
+  :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+  .item { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin: 10px 0; background: var(--panel-2); }
+  .item-head { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: baseline; }
+  .badge { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 6px; border: 1px solid currentColor; }
+  .badge.on { color: var(--ok); }
+  .badge.off { color: var(--muted); }
+  .tag { display: inline-flex; gap: 6px; align-items: center; background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 3px 6px 3px 12px; margin: 4px 6px 0 0; font-size: 13px; }
+  .tag button { padding: 0 6px; border-radius: 999px; line-height: 1.4; }
+  .note { border-left: 3px solid var(--accent); padding: 8px 12px; background: var(--panel-2); border-radius: 0 8px 8px 0; font-size: 13px; margin: 10px 0; }
+  .status { border-radius: 8px; padding: 10px 12px; margin-bottom: 14px; border: 1px solid var(--line); background: var(--panel); }
+  .status.ok { border-color: var(--ok); }
+  .status.err { border-color: var(--bad); color: var(--bad); }
+  .status[hidden] { display: none; }
+  .check { display: flex; gap: 10px; align-items: flex-start; margin: 10px 0; }
+  .check input { margin-top: 3px; }
+  .check strong { display: block; }
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+  @media (forced-colors: active) { .card, .item, button, input, select { border: 1px solid CanvasText; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Zoro Setup</h1>
+  <nav aria-label="Pages">
+    <span class="muted" id="health-line">Checking brain&#8230;</span>
+    <a href="/ui/journal">Activity journal</a>
+  </nav>
+</header>
+<main>
+  <div id="status" class="status" role="status" aria-live="polite" hidden></div>
+
+  <div id="error" class="status err" role="alert" hidden></div>
+
+  <section class="card" aria-labelledby="conn-title">
+    <h2 id="conn-title">Model connection</h2>
+    <p class="muted">Bring your own key. Keys are encrypted with Windows DPAPI for your user account and are never shown again after saving.</p>
+    <div id="connections" aria-live="polite"></div>
+
+    <h3>Add a connection</h3>
+    <form id="conn-form" autocomplete="off">
+      <div class="grid">
+        <label class="field" for="conn-kind">Type
+          <select id="conn-kind" name="kind">
+            <option value="openai">OpenAI (API key)</option>
+            <option value="openai_compatible">OpenAI-compatible URL</option>
+            <option value="demo">Demo brain (no key, simulated desktop)</option>
+          </select>
+        </label>
+        <label class="field" for="conn-name">Display name
+          <input id="conn-name" name="name" required maxlength="64" placeholder="My OpenAI key">
+        </label>
+      </div>
+
+      <div id="compat-fields" hidden>
+        <label class="field" for="conn-base">Base URL
+          <input id="conn-base" name="base_url" type="url" maxlength="2048" placeholder="http://127.0.0.1:11434/v1" spellcheck="false">
+        </label>
+        <p class="note">The endpoint must implement the OpenAI Responses API with the <code>computer</code> tool. Plain <code>http://</code> is only accepted for localhost / 127.0.0.1 / ::1.</p>
+      </div>
+
+      <div id="key-field">
+        <label class="field" for="conn-key">API key
+          <input id="conn-key" name="api_key" type="password" maxlength="4096" placeholder="sk-..." spellcheck="false" autocomplete="new-password">
+        </label>
+      </div>
+
+      <div id="model-fields">
+        <div class="grid">
+          <label class="field" for="conn-planner">Planner model
+            <input id="conn-planner" maxlength="100" placeholder="gpt-6.1-terra" spellcheck="false">
+          </label>
+          <label class="field" for="conn-criteria">Criteria model (optional)
+            <input id="conn-criteria" maxlength="100" placeholder="same as planner if empty" spellcheck="false">
+          </label>
+          <label class="field" for="conn-stt">Speech-to-text model (optional)
+            <input id="conn-stt" maxlength="100" placeholder="gpt-4o-transcribe" spellcheck="false">
+          </label>
+        </div>
+      </div>
+
+      <div class="row">
+        <button type="submit" class="primary" id="conn-save">Save connection</button>
+        <span class="muted" id="conn-hint"></span>
+      </div>
+    </form>
+  </section>
+
+  <section class="card" aria-labelledby="safety-title">
+    <h2 id="safety-title">Safety &amp; privacy</h2>
+
+    <h3>App blocklist</h3>
+    <p class="muted">Zoro never sends input while one of these apps is in the foreground or when a planned action mentions them. No approval can override the blocklist.</p>
+    <form id="block-form" class="row">
+      <label class="sr-only" for="block-input">App or process name</label>
+      <input id="block-input" maxlength="80" placeholder="banking.exe" spellcheck="false">
+      <button type="submit">Add app</button>
+    </form>
+    <div id="blocked-list" aria-live="polite"></div>
+
+    <h3>Do Not Disturb</h3>
+    <form id="dnd-form" class="row">
+      <label class="row" style="margin:0"><input type="checkbox" id="dnd-enabled"> Enabled</label>
+      <label class="field" for="dnd-start">From <input type="time" id="dnd-start" required></label>
+      <label class="field" for="dnd-end">To <input type="time" id="dnd-end" required></label>
+      <button type="submit">Save quiet hours</button>
+      <span class="muted" id="dnd-state"></span>
+    </form>
+
+    <h3>Task safety</h3>
+    <label class="check">
+      <input type="checkbox" id="p-watch">
+      <span><strong>Watch mode</strong><span class="muted">Preview every step in plain English and approve it before Zoro acts, even for safe actions.</span></span>
+    </label>
+    <label class="check">
+      <input type="checkbox" id="p-takeover">
+      <span><strong>Hand control back on input</strong><span class="muted">If you move the mouse or type while Zoro is working, it stops immediately.</span></span>
+    </label>
+    <label class="check">
+      <input type="checkbox" id="p-backups">
+      <span><strong>Undo backups</strong><span class="muted">Snapshot the workspace before the first action so a finished task can be undone.</span></span>
+    </label>
+  </section>
+
+  <section class="card" aria-labelledby="routines-title">
+    <h2 id="routines-title">Scheduled routines</h2>
+    <p class="muted">Create and edit routines through the API (<code>/v1/routines</code>) or the launcher; run one now from here.</p>
+    <div id="routines"></div>
+  </section>
+</main>
+<script>
+(function () {
+  "use strict";
+  var params = new URLSearchParams(window.location.search);
+  var token = params.get("token") || sessionStorage.getItem("zoro_token") || "";
+  if (token) {
+    sessionStorage.setItem("zoro_token", token);
+    params.delete("token");
+    var clean = window.location.pathname + (params.toString() ? "?" + params.toString() : "");
+    window.history.replaceState(null, "", clean);
+  }
+  var statusEl = document.getElementById("status");
+  var errorEl = document.getElementById("error");
+  var connectionsEl = document.getElementById("connections");
+  var blockedListEl = document.getElementById("blocked-list");
+  var routinesEl = document.getElementById("routines");
+
+  var state = { policies: null, routines: [], connections: [] };
+
+  function api(path, options) {
+    var opts = options || {};
+    var headers = Object.assign({ "Accept": "application/json" }, opts.headers || {});
+    if (token) headers["Authorization"] = "Bearer " + token;
+    if (opts.body !== undefined) headers["Content-Type"] = "application/json";
+    return fetch(path, {
+      method: opts.method || "GET",
+      headers: headers,
+      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+      cache: "no-store"
+    }).then(function (res) {
+      return res.json().catch(function () { return {}; }).then(function (body) {
+        if (!res.ok) {
+          throw new Error((body && body.message) || ("Request failed (" + res.status + ")"));
+        }
+        return body;
+      });
+    });
+  }
+  function el(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  }
+  function say(message, ok) {
+    statusEl.hidden = false;
+    statusEl.className = "status " + (ok === false ? "err" : "ok");
+    statusEl.textContent = message;
+  }
+  function showError(message) {
+    if (!message) { errorEl.hidden = true; errorEl.textContent = ""; return; }
+    errorEl.hidden = false;
+    errorEl.textContent = message;
+  }
+  function describeSchedule(schedule) {
+    if (!schedule) return "";
+    if (schedule.kind === "once") return "once at " + schedule.at;
+    if (schedule.kind === "interval") return "every " + schedule.minutes + " minute(s)";
+    if (schedule.kind === "daily") return "daily at " + schedule.time;
+    if (schedule.kind === "weekly") return "weekly on days " + (schedule.days || []).join(",") + " at " + schedule.time;
+    return JSON.stringify(schedule);
+  }
+
+  function renderHealth(health) {
+    var line = document.getElementById("health-line");
+    if (!health) { line.textContent = "Brain offline"; return; }
+    var conn = health.active_connection
+      ? (health.active_connection + " (" + (health.connection_kind || "?") + ")")
+      : ("environment: " + (health.connection_kind || "none"));
+    line.textContent = "v" + health.version + " \u00b7 model " + (health.model || "not set") + " \u00b7 " + conn;
+  }
+
+  function renderConnections() {
+    connectionsEl.textContent = "";
+    var list = state.connections || [];
+    if (!list.length) {
+      connectionsEl.appendChild(el("p", "muted", "No connections yet. Add one below, or use the environment variable OPENAI_API_KEY."));
+      return;
+    }
+    list.forEach(function (conn) {
+      var item = el("div", "item");
+      var head = el("div", "item-head");
+      var left = el("div");
+      left.appendChild(el("strong", "", conn.name));
+      left.appendChild(el("span", "muted", "  " + conn.kind + (conn.base_url ? " \u00b7 " + conn.base_url : "")));
+      head.appendChild(left);
+      head.appendChild(el("span", "badge " + (conn.active ? "on" : "off"), conn.active ? "active" : "inactive"));
+      item.appendChild(head);
+
+      var models = conn.models || {};
+      var bits = [];
+      if (models.planner) bits.push("planner: " + models.planner);
+      if (models.criteria) bits.push("criteria: " + models.criteria);
+      if (models.stt) bits.push("stt: " + models.stt);
+      if (conn.has_key) bits.push("key " + (conn.key_hint || "saved"));
+      if (bits.length) item.appendChild(el("div", "muted", bits.join(" \u00b7 ")));
+
+      var actions = el("div", "row");
+      if (!conn.active) {
+        var useBtn = el("button", "primary", "Use this connection");
+        useBtn.type = "button";
+        useBtn.addEventListener("click", function () {
+          useBtn.disabled = true;
+          api("/v1/connections/" + encodeURIComponent(conn.id) + "/activate", { method: "POST" })
+            .then(function () { say("Active connection: " + conn.name); return reload(); })
+            .catch(function (err) { showError(err.message); useBtn.disabled = false; });
+        });
+        actions.appendChild(useBtn);
+      }
+      if (conn.kind !== "demo") {
+        var testBtn = el("button", "", "Test");
+        testBtn.type = "button";
+        testBtn.addEventListener("click", function () {
+          testBtn.disabled = true;
+          testBtn.textContent = "Testing\u2026";
+          api("/v1/connections/" + encodeURIComponent(conn.id) + "/probe", { method: "POST" })
+            .then(function (res) {
+              say((res.ok ? "Connection works" : "Connection test failed") + ": " + res.message + (res.latency_ms ? " (" + res.latency_ms + " ms)" : ""), res.ok);
+              testBtn.disabled = false; testBtn.textContent = "Test";
+            })
+            .catch(function (err) { showError(err.message); testBtn.disabled = false; testBtn.textContent = "Test"; });
+        });
+        actions.appendChild(testBtn);
+      }
+      var delBtn = el("button", "danger", "Delete");
+      delBtn.type = "button";
+      delBtn.addEventListener("click", function () {
+        if (!window.confirm("Delete connection \u201c" + conn.name + "\u201d and its saved key?")) return;
+        delBtn.disabled = true;
+        api("/v1/connections/" + encodeURIComponent(conn.id), { method: "DELETE" })
+          .then(function () { say("Deleted connection " + conn.name); return reload(); })
+          .catch(function (err) { showError(err.message); delBtn.disabled = false; });
+      });
+      actions.appendChild(delBtn);
+      item.appendChild(actions);
+      connectionsEl.appendChild(item);
+    });
+  }
+
+  function renderBlocked() {
+    blockedListEl.textContent = "";
+    var apps = (state.policies && state.policies.blocked_apps) || [];
+    if (!apps.length) {
+      blockedListEl.appendChild(el("p", "muted", "No apps are blocked."));
+      return;
+    }
+    apps.forEach(function (name) {
+      var tag = el("span", "tag");
+      tag.appendChild(el("span", "", name));
+      var remove = el("button", "", "\u00d7");
+      remove.type = "button";
+      remove.setAttribute("aria-label", "Remove " + name + " from the blocklist");
+      remove.addEventListener("click", function () {
+        var next = apps.filter(function (app) { return app !== name; });
+        patchPolicies({ blocked_apps: next }, "Removed " + name + " from the blocklist").catch(function () {});
+      });
+      tag.appendChild(remove);
+      blockedListEl.appendChild(tag);
+    });
+  }
+
+  function renderPolicies() {
+    var p = state.policies;
+    if (!p) return;
+    document.getElementById("dnd-enabled").checked = !!p.dnd.enabled;
+    document.getElementById("dnd-start").value = p.dnd.start;
+    document.getElementById("dnd-end").value = p.dnd.end;
+    document.getElementById("dnd-state").textContent = p.dnd_active ? "Quiet hours are active now." : "";
+    document.getElementById("p-watch").checked = !!p.watch_mode;
+    document.getElementById("p-takeover").checked = !!p.takeover_on_input;
+    document.getElementById("p-backups").checked = !!p.backups_enabled;
+    renderBlocked();
+  }
+
+  function renderRoutines() {
+    routinesEl.textContent = "";
+    if (!state.routines.length) {
+      routinesEl.appendChild(el("p", "muted", "No scheduled routines."));
+      return;
+    }
+    state.routines.forEach(function (routine) {
+      var item = el("div", "item");
+      var head = el("div", "item-head");
+      head.appendChild(el("strong", "", routine.name));
+      head.appendChild(el("span", "badge " + (routine.enabled ? "on" : "off"), routine.enabled ? "enabled" : "disabled"));
+      item.appendChild(head);
+      item.appendChild(el("div", "", routine.goal));
+      item.appendChild(el("div", "muted", describeSchedule(routine.schedule) + " \u00b7 next: " + (routine.next_run_at || "-") + (routine.last_error ? " \u00b7 last error: " + routine.last_error : "")));
+      var runBtn = el("button", "", "Run now");
+      runBtn.type = "button";
+      runBtn.addEventListener("click", function () {
+        runBtn.disabled = true;
+        api("/v1/routines/" + encodeURIComponent(routine.id) + "/run-now", { method: "POST" })
+          .then(function (res) { say("Routine started task " + res.task_id); runBtn.disabled = false; return reload(); })
+          .catch(function (err) { showError(err.message); runBtn.disabled = false; });
+      });
+      item.appendChild(runBtn);
+      routinesEl.appendChild(item);
+    });
+  }
+
+  function loadConnections() {
+    return api("/v1/connections").then(function (body) { state.connections = body.connections || []; renderConnections(); })
+      .catch(function (err) { if (/503|disabled|vault/i.test(err.message)) connectionsEl.appendChild(el("p", "muted", err.message)); else throw err; });
+  }
+  function loadPolicies() {
+    return api("/v1/policies").then(function (body) { state.policies = body; renderPolicies(); });
+  }
+  function loadRoutines() {
+    return api("/v1/routines").then(function (body) { state.routines = body.routines || []; renderRoutines(); })
+      .catch(function () { state.routines = []; renderRoutines(); });
+  }
+  function reload() {
+    return Promise.all([
+      api("/v1/health").then(renderHealth).catch(function () { renderHealth(null); }),
+      loadConnections().catch(function (err) { showError(err.message); }),
+      loadPolicies().catch(function (err) { showError(err.message); }),
+      loadRoutines()
+    ]);
+  }
+
+  function patchPolicies(patch, okMessage) {
+    return api("/v1/policies", { method: "PATCH", body: patch }).then(function (body) {
+      state.policies = body;
+      renderPolicies();
+      if (okMessage) say(okMessage);
+      showError("");
+      return body;
+    }).catch(function (err) {
+      showError(err.message);
+      return loadPolicies().catch(function () {});
+    });
+  }
+
+  document.getElementById("conn-kind").addEventListener("change", function (event) {
+    var kind = event.target.value;
+    document.getElementById("compat-fields").hidden = kind !== "openai_compatible";
+    document.getElementById("key-field").hidden = kind === "demo";
+    document.getElementById("model-fields").hidden = kind === "demo";
+    document.getElementById("conn-hint").textContent =
+      kind === "demo" ? "Uses the built-in simulated desktop; no key needed." :
+      kind === "openai" ? "Uses api.openai.com with your key." :
+      "Talks to your own OpenAI-compatible endpoint.";
+  });
+
+  document.getElementById("conn-form").addEventListener("submit", function (event) {
+    event.preventDefault();
+    showError("");
+    var kind = document.getElementById("conn-kind").value;
+    var name = document.getElementById("conn-name").value.trim();
+    var payload = { name: name, kind: kind };
+    if (kind === "openai_compatible") {
+      payload.base_url = document.getElementById("conn-base").value.trim();
+      if (!payload.base_url) { showError("Base URL is required for an OpenAI-compatible connection."); return; }
+    }
+    if (kind !== "demo") {
+      var key = document.getElementById("conn-key").value.trim();
+      if (key) payload.api_key = key;
+      var models = {};
+      var planner = document.getElementById("conn-planner").value.trim();
+      var criteria = document.getElementById("conn-criteria").value.trim();
+      var stt = document.getElementById("conn-stt").value.trim();
+      if (planner) models.planner = planner;
+      if (criteria) models.criteria = criteria;
+      if (stt) models.stt = stt;
+      if (Object.keys(models).length) payload.models = models;
+      if (kind === "openai" && !key) { showError("An API key is required for an OpenAI connection."); return; }
+      if (kind === "openai_compatible" && !planner) { showError("A planner model is required for an OpenAI-compatible connection."); return; }
+    }
+    var saveBtn = document.getElementById("conn-save");
+    saveBtn.disabled = true;
+    api("/v1/connections", { method: "POST", body: payload }).then(function (body) {
+      document.getElementById("conn-form").reset();
+      document.getElementById("conn-key").value = "";
+      document.getElementById("conn-kind").dispatchEvent(new Event("change"));
+      say("Saved connection \u201c" + body.connection.name + "\u201d. Select \u201cUse this connection\u201d to activate it.");
+      return reload();
+    }).catch(function (err) { showError(err.message); }).then(function () { saveBtn.disabled = false; });
+  });
+
+  document.getElementById("block-form").addEventListener("submit", function (event) {
+    event.preventDefault();
+    var input = document.getElementById("block-input");
+    var name = input.value.trim();
+    if (!name) return;
+    var apps = ((state.policies && state.policies.blocked_apps) || []).concat([name]);
+    patchPolicies({ blocked_apps: apps }, "Blocked " + name).then(function () {
+      input.value = "";
+    });
+  });
+
+  document.getElementById("dnd-form").addEventListener("submit", function (event) {
+    event.preventDefault();
+    var current = (state.policies && state.policies.dnd) || {};
+    var dnd = {
+      enabled: document.getElementById("dnd-enabled").checked,
+      start: document.getElementById("dnd-start").value,
+      end: document.getElementById("dnd-end").value
+    };
+    if (current.days !== undefined && current.days !== null) dnd.days = current.days;
+    patchPolicies({ dnd: dnd }, "Quiet hours saved.");
+  });
+
+  [["p-watch", "watch_mode"], ["p-takeover", "takeover_on_input"], ["p-backups", "backups_enabled"]].forEach(function (pair) {
+    var checkbox = document.getElementById(pair[0]);
+    checkbox.addEventListener("change", function () {
+      var patch = {};
+      patch[pair[1]] = checkbox.checked;
+      patchPolicies(patch, "Setting saved.");
+    });
+  });
+
+  reload().then(function () {
+    // Surface a first-run hint when there are no connections at all.
+    if (state.connections && !state.connections.length) {
+      statusEl.hidden = false;
+      statusEl.className = "status";
+      statusEl.textContent = "Welcome! Add a model connection below (or pick Demo brain to try Zoro without a key).";
+    }
+  });
+})();
+</script>
+</body>
+</html>
