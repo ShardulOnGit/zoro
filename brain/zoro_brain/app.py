@@ -7,6 +7,7 @@ POST /v1/tasks                            submit a task (201, runs in the backgr
 GET  /v1/tasks                            list tasks (newest first)
 GET  /v1/tasks/{id}                       task snapshot (steps, claim, verification, stats)
 POST /v1/tasks/{id}/cancel                cancel a running / awaiting task
+POST /v1/tasks/{id}/question              answer a mid-task question (planner `ask_user`)
 POST /v1/sessions/{id}/approve            approve or deny a pending safety approval
 POST /v1/voice/transcribe                 raw WAV body -> {transcript} (speech-to-text)
 POST /v1/voice                            raw WAV body -> transcript, wake word, spoken goal -> task
@@ -39,6 +40,7 @@ from .history import HistoryStore
 from .mcp import McpManager
 from .models import (
     ApproveRequest,
+    AnswerRequest,
     ConnectionCreateRequest,
     ConnectionListResponse,
     ConnectionProbeResponse,
@@ -501,6 +503,10 @@ def create_app(
     @app.post("/v1/tasks/{task_id}/undo", response_model=UndoResponse)
     async def undo_task(task_id: str) -> UndoResponse:
         return await orchestrator.undo_task(task_id)
+
+    @app.post("/v1/tasks/{task_id}/question", response_model=TaskView)
+    async def answer_question(task_id: str, request: AnswerRequest) -> TaskView:
+        return await orchestrator.answer_question(task_id, request)
 
     @app.post("/v1/sessions/{session_id}/approve", response_model=TaskView)
     async def approve(session_id: str, request: ApproveRequest) -> TaskView:

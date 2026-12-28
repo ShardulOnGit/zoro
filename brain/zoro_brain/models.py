@@ -11,6 +11,7 @@ TaskStatus = Literal[
     "queued",
     "running",
     "awaiting_approval",
+    "awaiting_question",
     "verifying",
     "completed",
     "failed",
@@ -218,6 +219,22 @@ class ApproveRequest(BaseModel):
     fingerprint: str | None = Field(default=None, max_length=128)
 
 
+class QuestionView(BaseModel):
+    """A question the planner asked mid-task; the task waits until it is answered."""
+
+    id: str
+    question: str
+    options: list[str] = Field(default_factory=list)
+    created_at: str
+
+
+class AnswerRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    question_id: str = Field(min_length=1, max_length=80)
+    answer: str = Field(min_length=1, max_length=2000)
+
+
 class ErrorResponse(BaseModel):
     ok: Literal[False] = False
     error: str
@@ -327,6 +344,7 @@ class TaskView(BaseModel):
     claim: str | None = None
     verification: VerificationResult | None = None
     pending_approval: ApprovalRequestView | None = None
+    pending_question: QuestionView | None = None
     error: str | None = None
     error_message: str | None = None
     summary: str | None = None

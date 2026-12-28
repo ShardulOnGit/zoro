@@ -38,11 +38,13 @@ from .models import (
     TERMINAL_STATUSES,
     ActionPreview,
     ActionResultView,
+    AnswerRequest,
     ApprovalRequestView,
     ApproveRequest,
     Criterion,
     PendingSafetyCheck,
     ProofItem,
+    QuestionView,
     ResultCard,
     StepView,
     TaskRequest,
@@ -176,6 +178,12 @@ class _Approval:
     future: asyncio.Future[tuple[str, str | None]]
 
 
+@dataclass
+class _Question:
+    view: QuestionView
+    future: asyncio.Future[str]
+
+
 def make_result_card(view: TaskView) -> ResultCard:
     """Build the human-facing result card (headline + independent proof) for a task."""
     verification = view.verification
@@ -259,6 +267,7 @@ class TaskRecord:
     claim: str | None = None
     verification: VerificationResult | None = None
     pending_approval: ApprovalRequestView | None = None
+    pending_question: QuestionView | None = None
     error: str | None = None
     error_message: str | None = None
     summary: str | None = None
@@ -269,6 +278,7 @@ class TaskRecord:
     cancel_requested: bool = False
     runner: asyncio.Task[None] | None = None
     approval: _Approval | None = None
+    question: _Question | None = None
     approval_wait_total: float = 0.0
     driver: Any = None
     backup_id: str | None = None
@@ -292,6 +302,7 @@ class TaskRecord:
             claim=self.claim,
             verification=self.verification,
             pending_approval=self.pending_approval,
+            pending_question=self.pending_question,
             error=self.error,
             error_message=self.error_message,
             summary=self.summary,
@@ -571,6 +582,31 @@ class Orchestrator:
                     )
         decision = "approve" if req.decision == "approve" else "deny"
         approval.future.set_result((decision, req.note))
+        return record.to_view()
+
+    async def answer_question(self, session_id: str, req: AnswerRequest) -> TaskView:
+        """Resolve a mid-task question with the human's answer."""
+        record = self._record(session_id)
+        question = record.question
+        if record.terminal or question is None:
+            raise ApiError(
+                409,
+                "no_pending_question",
+                "This task is not waiting for an answer.",
+            )
+        if question.view.id != req.question_id:
+            raise ApiError(
+                409,
+                "question_mismatch",
+                f"The pending question id is {question.view.id!r}, not {req.question_id!r}.",
+            )
+        if question.future.done():
+            raise ApiError(
+                409,
+                "question_already_resolved",
+                "This question has already been answered or timed out.",
+            )
+        question.future.set_result(req.answer.strip())
         return record.to_view()
 
     def _cancel_driver(self, record: TaskRecord) -> None:
@@ -1441,7 +1477,9 @@ class Orchestrator:
                 arguments = call.get("arguments")
                 if not isinstance(arguments, dict):
                     arguments = {}
-                if self._mcp is None:
+                if name == "ask_user":
+                    outcome = await self._ask_user(record, req, arguments)
+                elif self._mcp is None:
                     outcome = {
                         "name": name,
                         "ok": False,
@@ -1768,6 +1806,85 @@ class Orchestrator:
                     pet_speech="I lost my train of thought.",
                 )
                 return
+
+    async def _ask_user(
+        self, record: TaskRecord, req: TaskRequest, arguments: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Pause the task with a question to the human; wait for the answer (or timeout).
+
+        Returns the outcome dict fed back to the planner as the `ask_user` tool result.
+        """
+        loop = asyncio.get_running_loop()
+        question_text = str(arguments.get("question") or "").strip()
+        if not question_text:
+            return {
+                "name": "ask_user",
+                "ok": False,
+                "detail": "The question was empty; ask again with a real question.",
+            }
+        raw_options = arguments.get("options") or []
+        options: list[str] = []
+        if isinstance(raw_options, list):
+            for item in raw_options:
+                text = str(item).strip()
+                if text and text not in options:
+                    options.append(text[:200])
+                if len(options) >= 8:
+                    break
+        question_id = f"q{secrets.token_hex(6)}"
+        view = QuestionView(
+            id=question_id,
+            question=question_text[:2000],
+            options=options,
+            created_at=utc_now(),
+        )
+        future: asyncio.Future[str] = loop.create_future()
+        record.question = _Question(view=view, future=future)
+        record.pending_question = view
+        self._inc(record, "questions_asked")
+        record.status = "awaiting_question"
+        record.updated_at = utc_now()
+        self.bus.publish(
+            record.session_id, "task.status", {"status": "awaiting_question"}
+        )
+        self.bus.publish(
+            record.session_id,
+            "task.question",
+            {"question": view.model_dump(mode="json")},
+        )
+        await self._pet(
+            record,
+            "waiting_approval",
+            _short(f"Question: {question_text}", 160),
+            duration_ms=600_000,
+            priority=3,
+        )
+        decision = ""
+        try:
+            budget = max(0.0, req.approval_timeout_seconds)
+            decision = await asyncio.wait_for(asyncio.shield(future), timeout=budget)
+        except asyncio.TimeoutError:
+            decision = ""
+        finally:
+            if record.question is not None and record.question.future is future:
+                record.question = None
+                record.pending_question = None
+            if record.status == "awaiting_question":
+                record.status = "running"
+                record.updated_at = utc_now()
+                self.bus.publish(
+                    record.session_id, "task.status", {"status": "running"}
+                )
+        if decision:
+            return {"name": "ask_user", "ok": True, "detail": decision}
+        return {
+            "name": "ask_user",
+            "ok": False,
+            "detail": (
+                "The human did not answer in time. Continue with a reasonable assumption "
+                "and state that assumption in your final claim."
+            ),
+        }
 
     async def _request_approval(
         self,

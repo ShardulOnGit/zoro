@@ -190,7 +190,7 @@ def test_computer_call_then_report_done_is_verified():
     assert "previous_response_id" not in first
     assert {"type": "computer"} in first["tools"]
     function_tools = [tool for tool in first["tools"] if tool["type"] == "function"]
-    assert len(function_tools) == 1 and function_tools[0]["name"] == "report_done"
+    assert {tool["name"] for tool in function_tools} == {"report_done", "ask_user"}
     assert function_tools[0]["strict"] is True
     assert function_tools[0]["parameters"]["required"] == ["summary"]
     assert "report_done" in first["instructions"]

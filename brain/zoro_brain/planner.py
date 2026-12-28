@@ -116,6 +116,9 @@ PLANNER_INSTRUCTIONS = (
     "safety checks flagged by the API). The run pauses while a human decides. If a request is "
     "denied or times out, those actions were NOT executed: do not retry them, choose a safe "
     "alternative or explain the blocker.\n"
+    "- If the goal is genuinely ambiguous, call `ask_user` with one short question (and optional "
+    "answer options) instead of guessing. The task pauses until a human answers or the request "
+    "times out; on timeout, make a reasonable assumption and state it in your final claim.\n"
     "- Completion is only accepted through the `report_done` function. Your claim is then checked "
     "independently against the success criteria on the real desktop/filesystem. Never call "
     "`report_done` until you have confirmed that every criterion is actually satisfied.\n"
@@ -124,6 +127,33 @@ PLANNER_INSTRUCTIONS = (
 )
 
 _COMPUTER_TOOL: dict[str, Any] = {"type": "computer"}
+
+_ASK_USER_TOOL: dict[str, Any] = {
+    "type": "function",
+    "name": "ask_user",
+    "description": (
+        "Ask the human a clarifying question and wait for their answer. The task pauses "
+        "until an answer arrives (or times out). Use it when the goal is ambiguous and a "
+        "wrong guess would waste work; do not overuse it for details you can decide yourself."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "question": {
+                "type": "string",
+                "description": "The question to show the human, phrased so it can be answered in one short sentence.",
+            },
+            "options": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Optional short answer choices (0-8) the human can pick from.",
+            },
+        },
+        "required": ["question"],
+        "additionalProperties": False,
+    },
+    "strict": True,
+}
 
 _REPORT_DONE_TOOL: dict[str, Any] = {
     "type": "function",
@@ -196,9 +226,11 @@ class OpenAIPlanner:
         self.turns = 0
 
     def _tools(self) -> list[dict[str, Any]]:
-        return [dict(_COMPUTER_TOOL), dict(_REPORT_DONE_TOOL)] + [
-            dict(tool) for tool in self._extra_tools
-        ]
+        return [
+            dict(_COMPUTER_TOOL),
+            dict(_REPORT_DONE_TOOL),
+            dict(_ASK_USER_TOOL),
+        ] + [dict(tool) for tool in self._extra_tools]
 
     async def begin(self, request: TaskRequest, driver: Any) -> None:
         self._driver = driver
