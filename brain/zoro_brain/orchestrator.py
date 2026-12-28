@@ -53,6 +53,7 @@ from .models import (
     VerificationResult,
     utc_now,
 )
+from .gemini import GeminiPlanner
 from .planner import (
     OpenAIPlanner,
     Planner,
@@ -85,6 +86,19 @@ logger = logging.getLogger("zoro_brain.orchestrator")
 
 PlannerFactory = Callable[[TaskRequest, Any, Settings], Planner]
 DesktopFactory = Callable[[TaskRequest, Settings], Any]
+
+
+def _is_gemini(creds: OpenAICredentials) -> bool:
+    """True when the active connection points at Gemini's OpenAI-compatible endpoint.
+
+    Gemini's compat layer (https://aistudio.google.com/docs/openai) exposes
+    chat.completions but not the Responses API, so it needs GeminiPlanner
+    instead of OpenAIPlanner. We detect it by base URL or model name.
+    """
+    base = (creds.base_url or "").lower()
+    model = (creds.planner_model or "").lower()
+    return "generativelanguage.googleapis.com" in base or model.startswith("gemini")
+
 
 STAT_KEYS: tuple[str, ...] = (
     "planner_turns",
@@ -1314,12 +1328,21 @@ class Orchestrator:
                     extra_tools = await self._mcp.tools()
                 except Exception:  # noqa: BLE001 - MCP failure must not block planning
                     extra_tools = []
-            planner = OpenAIPlanner(
-                client,
-                model=self.credentials().planner_model,
-                timeout_seconds=self.settings.planner_timeout_seconds,
-                extra_tools=extra_tools,
-            )
+            creds = self.credentials()
+            if _is_gemini(creds):
+                planner = GeminiPlanner(
+                    client,
+                    model=creds.planner_model,
+                    timeout_seconds=self.settings.planner_timeout_seconds,
+                    extra_tools=extra_tools,
+                )
+            else:
+                planner = OpenAIPlanner(
+                    client,
+                    model=creds.planner_model,
+                    timeout_seconds=self.settings.planner_timeout_seconds,
+                    extra_tools=extra_tools,
+                )
 
         await planner.begin(req, driver)
         await self._pet(
