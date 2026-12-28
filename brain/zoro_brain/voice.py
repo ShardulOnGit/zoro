@@ -34,6 +34,8 @@ import time
 import wave
 from typing import Any, Callable, Protocol
 
+from .sapi_tts import Speaker
+
 import httpx
 
 from .config import DEFAULT_COMPANION_URL, DEFAULT_STT_MODEL, Settings
@@ -951,6 +953,7 @@ class VoiceLoop:
         stop_recording: Callable[[], None] | None = None,
         auth_token: str | None = None,
         companion_token: str | None = None,
+        speaker: Speaker | None = None,
     ) -> None:
         if record is None:
             raise ValueError(
@@ -969,6 +972,7 @@ class VoiceLoop:
         self._owns_pet_client = False
         self._record = record
         self._print = printer
+        self._speaker = speaker
         self.poll_interval = poll_interval
         self.max_questions = max(1, int(max_questions))
         self.planner = planner
@@ -1027,6 +1031,10 @@ class VoiceLoop:
 
     def _say(self, message: str) -> None:
         self._print(message)
+        if self._speaker is not None:
+            # Fire and forget: SAPI speaks on its own daemon thread, so this never
+            # blocks the async voice loop even for long utterances.
+            self._speaker.speak(message)
 
     async def health(self) -> dict[str, Any]:
         response = await self._http().get("/health")
@@ -1391,8 +1399,14 @@ def build_voice_loop(
     planner: str = "auto",
     desktop: str = "auto",
     printer: Callable[[str], None] = print,
+    say: bool = True,
 ) -> VoiceLoop:
-    """Create the default microphone-backed :class:`VoiceLoop`."""
+    """Create the default microphone-backed :class:`VoiceLoop`.
+
+    When ``say`` is true (the default) Zoro speaks aloud through the local
+    Windows SAPI voice; no cloud call and no API key are involved.
+    """
+    speaker = Speaker() if say else None
     recorder = make_recorder(
         device=device,
         sample_rate=sample_rate,
@@ -1412,6 +1426,7 @@ def build_voice_loop(
         once=once,
         record=record,
         printer=printer,
+        speaker=speaker,
         planner=planner,
         desktop=desktop,
         stop_recording=recorder.stop_event.set,  # type: ignore[attr-defined]
@@ -1509,6 +1524,12 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="SECONDS",
         help="record ambient noise for SECONDS (default 2), print a suggested --threshold and exit",
     )
+    parser.add_argument(
+        "--say/--no-say",
+        action="store_true",
+        default=True,
+        help="speak aloud with the local Windows SAPI voice (default on; no API key needed)",
+    )
     return parser
 
 
@@ -1560,6 +1581,7 @@ async def _run_cli(args: argparse.Namespace) -> int:
             wait_seconds=args.wait_seconds,
             planner=args.planner,
             desktop=args.desktop,
+            say=args.say,
             printer=lambda message: print(message, flush=True),
         )
         # Reuse the client that already passed the health check.

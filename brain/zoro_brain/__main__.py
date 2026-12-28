@@ -66,6 +66,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="with --voice: handle one spoken command (including its approval) and exit",
     )
     parser.add_argument(
+        "--say/--no-say",
+        action="store_true",
+        default=True,
+        help="with --voice: speak aloud with the local Windows SAPI voice (default on; no API key needed)",
+    )
+    parser.add_argument(
         "--allow-remote",
         action="store_true",
         help="allow binding a non-loopback address (requires ZORO_AUTH_TOKEN; off by default)",
@@ -120,6 +126,7 @@ async def _serve_with_voice(
             companion_url=settings.companion_url or "",
             wake=wake,
             once=once,
+            say=args.say,
             printer=lambda message: print(message, flush=True),
         )
         print(
