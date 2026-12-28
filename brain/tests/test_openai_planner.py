@@ -132,6 +132,8 @@ def run_scenario(
                             approval_id=current.pending_approval.id,
                             decision=decision,
                             note="from test",
+                            fingerprint=current.pending_approval.fingerprint or None,
+                            nonce=current.pending_approval.nonce or None,
                         ),
                     )
                 if current.status in TERMINAL_STATUSES:

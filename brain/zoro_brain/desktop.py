@@ -14,15 +14,18 @@ Both drivers expose the same small surface used by the orchestrator and the veri
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import io
 import os
 import re
 import sys
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .filescan import normalize_text, stream_contains, stream_equals, stream_sha256
 from .models import ALLOWED_ACTION_TYPES
 from .safety import normalize_key
 
@@ -34,6 +37,10 @@ MAX_DRAG_POINTS = 64
 
 class DesktopError(RuntimeError):
     """Raised when the desktop plane cannot perform an operation at all."""
+
+
+class _ActionCancelled(Exception):
+    """Internal: the action was stopped by cancel()/emergency stop."""
 
 
 class PathOutsideWorkspace(Exception):
@@ -376,6 +383,26 @@ class SimDesktop:
     async def read_text(self, path: str) -> str | None:
         return self._sim_file(path)
 
+    async def file_contains(self, path: str, text: str) -> bool | None:
+        content = self._sim_file(path)
+        if content is None:
+            return None
+        return normalize_text(text) in normalize_text(content)
+
+    async def file_equals(self, path: str, text: str) -> bool | None:
+        content = self._sim_file(path)
+        if content is None:
+            return None
+        actual = normalize_text(content)
+        expected = normalize_text(text)
+        return actual == expected or actual.rstrip("\n") == expected.rstrip("\n")
+
+    async def file_sha256(self, path: str) -> str | None:
+        content = self._sim_file(path)
+        if content is None:
+            return None
+        return hashlib.sha256(content.encode("utf-8")).hexdigest()
+
     async def terminal_text(self) -> str | None:
         return "\n".join(self.terminal)
 
@@ -498,6 +525,56 @@ class LiveDesktop:
         # (virtual_x, virtual_y, real_w, real_h, img_w, img_h) of the last screenshot
         self._geom: tuple[int, int, int, int, int, int] | None = None
         self._user32: Any = None
+        # Cooperative cancellation: works even while a worker thread is mid-action.
+        self._cancel_event = threading.Event()
+        self._held_keys: list[tuple[int, bool]] = []
+        self._held_buttons: list[str] = []
+        self._input_lock = threading.Lock()
+
+    # ---- cancellation -------------------------------------------------------------
+    def cancel(self) -> None:
+        """Request an immediate stop and release any keys/buttons still held down."""
+        self._cancel_event.set()
+        with self._input_lock:
+            held_keys = list(self._held_keys)
+            held_buttons = list(self._held_buttons)
+        try:
+            self._release_inputs(held_keys, held_buttons)
+        except Exception:  # noqa: BLE001 - best effort (e.g. non-Windows test hosts)
+            pass
+
+    @property
+    def cancelled(self) -> bool:
+        return self._cancel_event.is_set()
+
+    def reset_cancel(self) -> None:
+        self._cancel_event.clear()
+
+    def _release_inputs(
+        self, held_keys: list[tuple[int, bool]], held_buttons: list[str]
+    ) -> None:
+        if sys.platform != "win32" and self._user32 is None:
+            return
+        user32 = self._u32()
+        for key in held_keys:
+            self._key_up([key])
+        for button in held_buttons:
+            self._mouse_button(button, False)
+
+    def _check_cancel(self) -> None:
+        if self._cancel_event.is_set():
+            raise _ActionCancelled()
+
+    def _sleep(self, seconds: float) -> None:
+        """Interruptible sleep in small slices so cancel takes effect within ~10 ms."""
+        deadline = time.monotonic() + max(0.0, seconds)
+        while True:
+            self._check_cancel()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return
+            time.sleep(min(0.01, remaining))
+            self._check_cancel()
 
     # ---- Win32 helpers -----------------------------------------------------------
     def _require_windows(self) -> None:
@@ -556,6 +633,8 @@ class LiveDesktop:
         if shift:
             user32.keybd_event(0x10, 0, 0, 0)
         user32.keybd_event(vk, 0, _KEYEVENTF_EXTENDEDKEY if extended else 0, 0)
+        with self._input_lock:
+            self._held_keys.append((vk, shift))
         return [(vk, shift)]
 
     def _key_up(self, pressed: list[tuple[int, bool]]) -> None:
@@ -567,10 +646,15 @@ class LiveDesktop:
             )
             if shift:
                 user32.keybd_event(0x10, 0, _KEYEVENTF_KEYUP, 0)
+            with self._input_lock:
+                try:
+                    self._held_keys.remove((vk, shift))
+                except ValueError:
+                    pass
 
     def _tap_key(self, key: str) -> None:
         pressed = self._key_down(key)
-        time.sleep(0.01)
+        self._sleep(0.01)
         self._key_up(pressed)
 
     def _mouse_button(self, button: str, down: bool) -> None:
@@ -579,6 +663,15 @@ class LiveDesktop:
         if button in ("back", "forward"):
             data = 1 if button == "back" else 2
         self._u32().mouse_event(down_flag if down else up_flag, 0, 0, data, 0)
+        with self._input_lock:
+            if down:
+                if button not in self._held_buttons:
+                    self._held_buttons.append(button)
+            else:
+                try:
+                    self._held_buttons.remove(button)
+                except ValueError:
+                    pass
 
     def _send_unicode(self, unit: int) -> None:
         import ctypes
@@ -628,6 +721,7 @@ class LiveDesktop:
 
     def _type_text(self, text: str) -> None:
         for ch in text:
+            self._check_cancel()
             if ch == "\r":
                 continue
             if ch in ("\n", "\t"):
@@ -637,11 +731,30 @@ class LiveDesktop:
             for i in range(0, len(raw), 2):
                 unit = raw[i] | (raw[i + 1] << 8)
                 self._send_unicode(unit)
-            time.sleep(0.003)
+            self._sleep(0.003)
 
     # ---- actions -----------------------------------------------------------------
     def _execute_sync(self, action: dict[str, Any]) -> ActionResult:
+        """Run one action on a worker thread; cooperatively cancellable within ~10 ms."""
         self._require_windows()
+        if self._cancel_event.is_set():
+            return ActionResult(False, "cancelled")
+        try:
+            return self._execute_action(action)
+        except _ActionCancelled:
+            return ActionResult(False, "cancelled")
+        finally:
+            # Always release anything still held, even if an action raised midway.
+            with self._input_lock:
+                held_keys = list(self._held_keys)
+                held_buttons = list(self._held_buttons)
+            if held_keys or held_buttons:
+                try:
+                    self._release_inputs(held_keys, held_buttons)
+                except Exception:  # noqa: BLE001
+                    pass
+
+    def _execute_action(self, action: dict[str, Any]) -> ActionResult:
         user32 = self._u32()
         kind = action["type"]
         if kind == "move":
@@ -651,13 +764,13 @@ class LiveDesktop:
         if kind == "click":
             ux, uy = self._map_xy(action["x"], action["y"])
             user32.SetCursorPos(ux, uy)
-            time.sleep(0.02)
+            self._sleep(0.02)
             held: list[tuple[int, bool]] = []
             for key in action.get("keys") or []:
                 held.extend(self._key_down(key))
             button = action.get("button", "left")
             self._mouse_button(button, True)
-            time.sleep(0.02)
+            self._sleep(0.02)
             self._mouse_button(button, False)
             if held:
                 self._key_up(held)
@@ -665,15 +778,15 @@ class LiveDesktop:
         if kind == "double_click":
             ux, uy = self._map_xy(action["x"], action["y"])
             user32.SetCursorPos(ux, uy)
-            time.sleep(0.02)
+            self._sleep(0.02)
             held = []
             for key in action.get("keys") or []:
                 held.extend(self._key_down(key))
             for _ in range(2):
                 self._mouse_button("left", True)
-                time.sleep(0.02)
+                self._sleep(0.02)
                 self._mouse_button("left", False)
-                time.sleep(0.06)
+                self._sleep(0.06)
             if held:
                 self._key_up(held)
             return ActionResult(True, f"double-clicked at ({ux}, {uy})")
@@ -683,9 +796,9 @@ class LiveDesktop:
             for key in action.get("keys") or []:
                 held.extend(self._key_down(key))
             user32.SetCursorPos(*points[0])
-            time.sleep(0.03)
+            self._sleep(0.03)
             self._mouse_button("left", True)
-            time.sleep(0.03)
+            self._sleep(0.03)
             for (x0, y0), (x1, y1) in zip(points, points[1:]):
                 steps = 8
                 for step in range(1, steps + 1):
@@ -693,7 +806,7 @@ class LiveDesktop:
                         int(x0 + (x1 - x0) * step / steps),
                         int(y0 + (y1 - y0) * step / steps),
                     )
-                    time.sleep(0.012)
+                    self._sleep(0.012)
             self._mouse_button("left", False)
             if held:
                 self._key_up(held)
@@ -701,7 +814,7 @@ class LiveDesktop:
         if kind == "scroll":
             ux, uy = self._map_xy(action["x"], action["y"])
             user32.SetCursorPos(ux, uy)
-            time.sleep(0.02)
+            self._sleep(0.02)
             import ctypes
 
             sx, sy = int(action.get("scroll_x", 0)), int(action.get("scroll_y", 0))
@@ -735,8 +848,8 @@ class LiveDesktop:
             held = []
             for key in keys:
                 held.extend(self._key_down(key))
-                time.sleep(0.015)
-            time.sleep(0.02)
+                self._sleep(0.015)
+            self._sleep(0.02)
             self._key_up(held)
             return ActionResult(True, "pressed " + "+".join(keys))
         if kind == "type":
@@ -744,7 +857,7 @@ class LiveDesktop:
             self._type_text(text)
             return ActionResult(True, f"typed {len(text)} chars")
         if kind == "wait":
-            time.sleep(0.3)
+            self._sleep(0.3)
             return ActionResult(True, "waited 300 ms")
         if kind == "screenshot":
             return ActionResult(True, "screenshot requested")
@@ -818,10 +931,41 @@ class LiveDesktop:
             if not target.is_file():
                 return None
             with target.open("rb") as handle:
-                data = handle.read(2_000_000)
+                data = handle.read()
             return data.decode("utf-8", errors="replace")
 
         return await asyncio.to_thread(_read)
+
+    async def file_contains(self, path: str, text: str) -> bool | None:
+        """Stream the whole file; None when it does not exist. Never truncates."""
+        target = self._resolve(path)
+
+        def _run() -> bool | None:
+            if not target.is_file():
+                return None
+            return stream_contains(target, text)
+
+        return await asyncio.to_thread(_run)
+
+    async def file_equals(self, path: str, text: str) -> bool | None:
+        target = self._resolve(path)
+
+        def _run() -> bool | None:
+            if not target.is_file():
+                return None
+            return stream_equals(target, text)
+
+        return await asyncio.to_thread(_run)
+
+    async def file_sha256(self, path: str) -> str | None:
+        target = self._resolve(path)
+
+        def _run() -> str | None:
+            if not target.is_file():
+                return None
+            return stream_sha256(target)
+
+        return await asyncio.to_thread(_run)
 
     async def terminal_text(self) -> str | None:
         return None

@@ -34,8 +34,13 @@ _TEXT_RULES: tuple[tuple[str, re.Pattern[str], str], ...] = tuple(
     for rule, pattern, reason in [
         (
             "delete_command",
-            r"(?im)(?:^|[;&|]\s*|\b(?:sudo|runas)\s+)(?:rm|rmdir|del|delete|erase|rd|remove-item|ri|unlink)\b",
+            r"(?im)(?:^|[;&|]\s*|\b(?:sudo|runas)\s+)(?:rm|rmdir|del|delete|erase|rd|remove-item|ri|unlink|sdelete|shred)\b",
             "typed text runs a delete command",
+        ),
+        (
+            "shell_launch",
+            r"(?im)(?:^|[;&|]\s*)(?:start(?:\s+\"\"?)?\s+)?(?:(?:cmd(?:\.exe)?|powershell(?:\.exe)?|pwsh(?:\.exe)?|wt(?:\.exe)?|windowsterminal(?:\.exe)?|regedit(?:\.exe)?|mmc(?:\.exe)?|wsl(?:\.exe)?|bash(?:\.exe)?)(?:\s|$)|%comspec%(?:\s|$))",
+            "typed text launches a shell or system tool",
         ),
         ("format_drive", r"(?i)\bformat\s+[a-z]:", "typed text formats a drive"),
         (
@@ -137,12 +142,47 @@ def _chord(keys: Iterable[str]) -> frozenset[str]:
     return frozenset(normalize_key(k) for k in keys if str(k).strip())
 
 
+_SHELL_WRAPPER = re.compile(
+    r"""(?ix)
+    (?:
+        (?:start\s+(?:"")?\s+)?
+        (?:\bcmd(?:\.exe)?|%comspec%)\s+/[ck]
+      | (?:start\s+(?:"")?\s+)?
+        \b(?:powershell|pwsh)(?:\.exe)?\s+(?:-[a-z]+\s+)*?-(?:c|command)
+    )\s+
+    """
+)
+
+_QUOTED = re.compile(r"""["']([^"']*)["']""")
+
+
+def text_variants(text: str) -> list[str]:
+    """The typed text plus variants with shell wrappers and quoting peeled off.
+
+    ``cmd /c del x``, ``cmd /c "rd /s /q C:\\Users"`` and
+    ``powershell -c "Remove-Item x -Recurse"`` all reduce to their inner command so the
+    destructive-command rules see them exactly as if typed at a bare prompt.
+    """
+    variants: list[str] = [text]
+    current = text
+    for _ in range(5):
+        peeled = _SHELL_WRAPPER.sub(" ", current)
+        peeled = _QUOTED.sub(r" \1 ", peeled)
+        peeled = " ".join(peeled.split())
+        if peeled == current or not peeled:
+            break
+        variants.append(peeled)
+        current = peeled
+    return variants
+
+
 def check_text(text: str, action_index: int = 0) -> list[RiskFinding]:
     findings: list[RiskFinding] = []
     if not text:
         return findings
+    variants = text_variants(text)
     for rule, pattern, reason in _TEXT_RULES:
-        if pattern.search(text):
+        if any(pattern.search(variant) for variant in variants):
             findings.append(
                 RiskFinding(rule=rule, reason=reason, action_index=action_index)
             )

@@ -16,8 +16,12 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
+import json
+import secrets
 import sys
 import uuid
+from datetime import datetime, timezone
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -54,6 +58,7 @@ from .safety import (
 )
 from .verify import verify_criteria
 from .voice import OpenAICriteriaSuggester
+from .security import RateLimiter
 
 PlannerFactory = Callable[[TaskRequest, Any, Settings], Planner]
 DesktopFactory = Callable[[TaskRequest, Settings], Any]
@@ -77,6 +82,53 @@ _TERMINAL_EVENT = {
     "cancelled": "task.cancelled",
     "unverified": "task.unverified",
 }
+
+_NONCE_WORDS: tuple[str, ...] = (
+    "amber",
+    "birch",
+    "cobalt",
+    "delta",
+    "ember",
+    "flint",
+    "gamma",
+    "hazel",
+    "indigo",
+    "juno",
+    "kestrel",
+    "lumen",
+    "maple",
+    "nova",
+    "onyx",
+    "pearl",
+    "quartz",
+    "raven",
+    "sierra",
+    "topaz",
+    "umber",
+    "violet",
+    "willow",
+    "xenon",
+    "yarrow",
+    "zephyr",
+)
+
+
+def make_nonce() -> str:
+    """A short, easy-to-repeat spoken phrase (e.g. "amber 42")."""
+    return f"{secrets.choice(_NONCE_WORDS)} {secrets.randbelow(90) + 10}"
+
+
+def approval_fingerprint(
+    actions: list[dict[str, Any]], checks: list[dict[str, str]]
+) -> str:
+    """SHA-256 over the exact action batch and safety checks shown to the reviewer."""
+    canonical = json.dumps(
+        {"actions": actions, "checks": checks},
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 class ApiError(Exception):
@@ -129,6 +181,7 @@ class TaskRecord:
     runner: asyncio.Task[None] | None = None
     approval: _Approval | None = None
     approval_wait_total: float = 0.0
+    driver: Any = None
 
     def to_view(self) -> TaskView:
         return TaskView(
@@ -182,6 +235,14 @@ class Orchestrator:
         self._desktop_factory = desktop_factory
         self._criteria_suggester = criteria_suggester
         self._openai_client: Any = None
+        # Single-flight live desktop: one task drives the real mouse/keyboard/screen at a
+        # time; additional live tasks wait (FIFO) in a bounded queue.
+        self._live_lock = asyncio.Lock()
+        self._live_pending = 0
+        self._day: str | None = None
+        self._day_count = 0
+        self._idempotency: dict[str, str] = {}
+        self._task_limiter = RateLimiter(settings.tasks_per_minute, 60.0)
 
     # ---- public API ----------------------------------------------------------------
     def planner_available(self) -> dict[str, bool]:
@@ -212,6 +273,12 @@ class Orchestrator:
         return record
 
     async def create_task(self, req: TaskRequest) -> TaskView:
+        idem_key = (req.idempotency_key or "").strip() or None
+        if idem_key is not None:
+            existing_id = self._idempotency.get(idem_key)
+            if existing_id is not None and existing_id in self.records:
+                return self.records[existing_id].to_view()
+
         planner_name, desktop_name = self._resolve_planes(req)
         if not planner_name:
             raise ApiError(
@@ -235,6 +302,36 @@ class Orchestrator:
                 "desktop_unavailable",
                 "The live desktop driver requires Windows. Use planner/desktop `sim` with `sim_plan` on this platform.",
             )
+
+        # Sliding-window rate limit before any model work happens.
+        allowed, retry_after = self._task_limiter.check()
+        if not allowed:
+            raise ApiError(
+                429,
+                "rate_limited",
+                f"Too many tasks created; retry in about {int(retry_after) + 1}s.",
+            )
+
+        # Cost guard: bounded tasks per UTC day.
+        today = datetime.now(timezone.utc).date().isoformat()
+        if today != self._day:
+            self._day, self._day_count = today, 0
+        if self._day_count >= self.settings.daily_task_limit:
+            raise ApiError(
+                429,
+                "daily_limit_reached",
+                f"The daily task limit ({self.settings.daily_task_limit}) has been reached. Try again tomorrow.",
+            )
+
+        # Single-flight live desktop: bounded FIFO queue with backpressure.
+        if desktop_name == "live":
+            capacity = 1 + max(0, int(self.settings.max_queued_tasks))
+            if self._live_pending >= capacity:
+                raise ApiError(
+                    429,
+                    "queue_full",
+                    f"Too many live desktop tasks are already queued (limit {capacity - 1}). Wait for one to finish or cancel it first.",
+                )
 
         # Spoken (or other criteria-less) goals get model-proposed criteria that the
         # independent verifier then checks on the real desktop - the planner never
@@ -261,6 +358,13 @@ class Orchestrator:
             criteria=list(effective_req.success_criteria),
         )
         self.records[task_id] = record
+        self._day_count += 1
+        if desktop_name == "live":
+            self._live_pending += 1
+        if idem_key is not None:
+            self._idempotency[idem_key] = task_id
+            while len(self._idempotency) > 2000:
+                self._idempotency.pop(next(iter(self._idempotency)))
         self.bus.publish(
             record.session_id,
             "task.created",
@@ -292,9 +396,43 @@ class Orchestrator:
                 "approval_already_resolved",
                 "This approval request has already been resolved.",
             )
+        if req.decision == "approve":
+            # Bind the approval to exactly the batch the reviewer saw: a re-planned batch
+            # (different fingerprint) or a stale nonce can never be approved by accident.
+            expected_fp = approval.view.fingerprint
+            if expected_fp:
+                if not req.fingerprint:
+                    raise ApiError(
+                        409,
+                        "approval_fingerprint_required",
+                        "Approving requires the `fingerprint` of the pending approval batch.",
+                    )
+                if req.fingerprint != expected_fp:
+                    raise ApiError(
+                        409,
+                        "approval_mismatch",
+                        "The approval fingerprint does not match the pending action batch; review it again.",
+                    )
+            expected_nonce = approval.view.nonce
+            if expected_nonce:
+                if not req.nonce or not secrets.compare_digest(
+                    req.nonce.strip().lower(), expected_nonce.strip().lower()
+                ):
+                    raise ApiError(
+                        409,
+                        "nonce_mismatch",
+                        "The spoken confirmation phrase does not match the pending approval.",
+                    )
         decision = "approve" if req.decision == "approve" else "deny"
         approval.future.set_result((decision, req.note))
         return record.to_view()
+
+    def _cancel_driver(self, record: TaskRecord) -> None:
+        driver = record.driver
+        cancel = getattr(driver, "cancel", None)
+        if callable(cancel):
+            with contextlib.suppress(Exception):
+                cancel()
 
     async def cancel(self, task_id: str) -> TaskView:
         record = self._record(task_id)
@@ -304,7 +442,16 @@ class Orchestrator:
                 "task_not_running",
                 f"Task {task_id} already finished with status {record.status!r}.",
             )
+        await self._cancel_record(record)
+        return record.to_view()
+
+    async def _cancel_record(
+        self, record: TaskRecord, *, summary: str = "Task cancelled."
+    ) -> None:
         record.cancel_requested = True
+        # Stop physical input first (cooperative flag checked in ~10 ms slices inside the
+        # live driver thread) so a cancelled task cannot keep typing or clicking.
+        self._cancel_driver(record)
         approval = record.approval
         if approval is not None and not approval.future.done():
             approval.future.set_result(("cancelled", "task cancelled"))
@@ -316,11 +463,32 @@ class Orchestrator:
             await self._finish(
                 record,
                 "cancelled",
-                summary="Task cancelled.",
+                summary=summary,
                 pet_anim="idle",
                 pet_speech="Stopped.",
             )
-        return record.to_view()
+
+    async def emergency_stop(self) -> list[TaskView]:
+        """Stop every active task and release held input; returns the cancelled tasks."""
+        active = [
+            record for record in list(self.records.values()) if not record.terminal
+        ]
+        for record in active:
+            record.cancel_requested = True
+            self._cancel_driver(record)
+        await asyncio.gather(
+            *(
+                self._cancel_record(record, summary="Stopped by emergency stop.")
+                for record in active
+            ),
+            return_exceptions=True,
+        )
+        self.bus.publish(
+            "system",
+            "system.emergency_stop",
+            {"cancelled": [record.id for record in active]},
+        )
+        return [record.to_view() for record in active]
 
     async def shutdown(self) -> None:
         runners = [
@@ -569,8 +737,28 @@ class Orchestrator:
                 pet_anim="oops",
                 pet_speech="Something went wrong on my side.",
             )
+        finally:
+            if record.desktop_name == "live":
+                self._live_pending = max(0, self._live_pending - 1)
 
     async def _run_inner(self, record: TaskRecord, req: TaskRequest) -> None:
+        # Live tasks share one physical mouse/keyboard/screen: run them one at a time.
+        if record.desktop_name == "live":
+            async with self._live_lock:
+                if record.cancel_requested:
+                    await self._finish(
+                        record,
+                        "cancelled",
+                        summary="Task cancelled.",
+                        pet_anim="idle",
+                        pet_speech="Stopped.",
+                    )
+                    return
+                await self._run_task(record, req)
+            return
+        await self._run_task(record, req)
+
+    async def _run_task(self, record: TaskRecord, req: TaskRequest) -> None:
         self._set_status(record, "running")
 
         if self._desktop_factory is not None:
@@ -579,6 +767,7 @@ class Orchestrator:
             driver = SimDesktop(req.initial_files)
         else:
             driver = LiveDesktop(workspace=self.settings.workspace)
+        record.driver = driver
 
         if self._planner_factory is not None:
             planner = self._planner_factory(req, driver, self.settings)
@@ -616,7 +805,7 @@ class Orchestrator:
                     pet_speech="Stopped.",
                 )
                 return
-            elapsed = loop.time() - started - record.approval_wait_total
+            elapsed = loop.time() - started
             remaining = req.max_seconds - elapsed
             if remaining <= 0:
                 await self._finish(
@@ -743,8 +932,20 @@ class Orchestrator:
             if runnable or turn.pending_safety_checks:
                 findings = assess_actions(runnable)
                 if findings or turn.pending_safety_checks:
+                    approval_budget = max(
+                        0.0,
+                        min(
+                            req.approval_timeout_seconds,
+                            req.max_seconds - (loop.time() - started),
+                        ),
+                    )
                     outcome, approval_note = await self._request_approval(
-                        record, req, runnable, findings, turn.pending_safety_checks
+                        record,
+                        req,
+                        runnable,
+                        findings,
+                        turn.pending_safety_checks,
+                        wait_budget=approval_budget,
                     )
                     if outcome == "cancelled":
                         await self._finish(
@@ -937,10 +1138,14 @@ class Orchestrator:
         runnable: list[dict[str, Any]],
         findings: list[RiskFinding],
         checks: list[dict[str, str]],
+        *,
+        wait_budget: float | None = None,
     ) -> tuple[str, str | None]:
         """Block until a human approves/denies, the timeout expires, or the task is cancelled."""
         loop = asyncio.get_running_loop()
         approval_id = "apr_" + uuid.uuid4().hex[:12]
+        nonce = make_nonce()
+        fingerprint = approval_fingerprint(runnable, checks)
         reasons: list[str] = []
         for finding in findings:
             if finding.reason not in reasons:
@@ -964,6 +1169,8 @@ class Orchestrator:
             checks=[PendingSafetyCheck(**check) for check in checks],
             source="openai_safety_check" if checks else "policy",
             created_at=utc_now(),
+            nonce=nonce,
+            fingerprint=fingerprint,
         )
         future: asyncio.Future[tuple[str, str | None]] = loop.create_future()
         record.approval = _Approval(view=view, future=future)
@@ -993,8 +1200,15 @@ class Orchestrator:
                 priority=3,
             )
             try:
+                budget = (
+                    req.approval_timeout_seconds
+                    if wait_budget is None
+                    else max(0.0, float(wait_budget))
+                )
+                if budget <= 0:
+                    raise asyncio.TimeoutError
                 decision, note = await asyncio.wait_for(
-                    asyncio.shield(future), timeout=req.approval_timeout_seconds
+                    asyncio.shield(future), timeout=budget
                 )
             except asyncio.TimeoutError:
                 decision, note = "timed_out", None
@@ -1025,4 +1239,10 @@ class Orchestrator:
         return outcome, note
 
 
-__all__ = ["ApiError", "Orchestrator", "TERMINAL_EVENT_TYPES"]
+__all__ = [
+    "ApiError",
+    "Orchestrator",
+    "TERMINAL_EVENT_TYPES",
+    "approval_fingerprint",
+    "make_nonce",
+]

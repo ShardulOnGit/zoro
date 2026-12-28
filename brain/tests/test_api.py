@@ -1003,7 +1003,12 @@ def test_stream_live_events_ping_pong_and_approval_roundtrip(client, pet):
         assert (
             client.post(
                 f"/v1/sessions/{task_id}/approve",
-                json={"approval_id": approval_id, "decision": "approve"},
+                json={
+                    "approval_id": approval_id,
+                    "decision": "approve",
+                    "nonce": current["pending_approval"]["nonce"],
+                    "fingerprint": current["pending_approval"]["fingerprint"],
+                },
             ).status_code
             == 200
         )

@@ -28,6 +28,7 @@ CriterionType = Literal[
     "file_contains",
     "file_not_contains",
     "file_equals",
+    "file_sha256",
     "terminal_output_contains",
 ]
 
@@ -78,10 +79,19 @@ class Criterion(BaseModel):
             if not self.path or not self.path.strip():
                 raise ValueError(f"criterion `{self.type}` requires a non-empty `path`")
             if (
-                self.type in ("file_contains", "file_not_contains", "file_equals")
+                self.type
+                in ("file_contains", "file_not_contains", "file_equals", "file_sha256")
                 and self.text is None
             ):
                 raise ValueError(f"criterion `{self.type}` requires `text`")
+            if self.type == "file_sha256":
+                digest = (self.text or "").strip().lower()
+                if len(digest) != 64 or any(
+                    ch not in "0123456789abcdef" for ch in digest
+                ):
+                    raise ValueError(
+                        "criterion `file_sha256` requires `text` to be a 64-character hex SHA-256 digest"
+                    )
         elif self.text is None:
             raise ValueError(f"criterion `{self.type}` requires `text`")
         return self
@@ -91,6 +101,8 @@ class Criterion(BaseModel):
             return f"terminal output contains {self.text!r}"
         if self.type in ("file_contains", "file_not_contains", "file_equals"):
             return f"{self.path} {self.type.removeprefix('file_')} {self.text!r}"
+        if self.type == "file_sha256":
+            return f"{self.path} sha256 {self.text!r}"
         return f"{self.path} {self.type.removeprefix('file_')}"
 
 
@@ -122,6 +134,8 @@ class TaskRequest(BaseModel):
     sim_plan: list[SimTurn] | None = Field(default=None, max_length=200)
     initial_files: dict[str, str] | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
+    # Optional client key: repeating a create with the same key returns the existing task.
+    idempotency_key: str | None = Field(default=None, max_length=128)
 
     @model_validator(mode="after")
     def _validate(self) -> "TaskRequest":
@@ -166,6 +180,10 @@ class ApproveRequest(BaseModel):
     approval_id: str = Field(min_length=1, max_length=80)
     decision: Literal["approve", "deny"]
     note: str | None = Field(default=None, max_length=500)
+    # Optional binding checks. When supplied they must match the pending approval exactly;
+    # the voice loop always supplies both the spoken nonce and the action fingerprint.
+    nonce: str | None = Field(default=None, max_length=80)
+    fingerprint: str | None = Field(default=None, max_length=128)
 
 
 class ErrorResponse(BaseModel):
@@ -195,6 +213,12 @@ class ApprovalRequestView(BaseModel):
     checks: list[PendingSafetyCheck] = Field(default_factory=list)
     source: Literal["policy", "openai_safety_check"]
     created_at: str
+    # Spoken approvals must include this per-request phrase (e.g. "amber 42"), so ambient
+    # "yes"/"ok" in the room can never approve a destructive action.
+    nonce: str = ""
+    # SHA-256 over the canonical action batch + checks: binds the approval to exactly what
+    # the reviewer saw.
+    fingerprint: str = ""
 
 
 class ActionResultView(BaseModel):

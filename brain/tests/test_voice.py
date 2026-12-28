@@ -87,7 +87,8 @@ class FakeTranscriber:
             raise self.error
         if not self.texts:
             raise AssertionError("fake transcriber script was exhausted")
-        return self.texts.pop(0)
+        text = self.texts.pop(0)
+        return text() if callable(text) else text
 
     async def aclose(self) -> None:
         self.closed = True
@@ -930,7 +931,16 @@ def test_voice_task_request_validation_rejects_unknown_fields():
 def test_voice_loop_hears_command_answers_approval_and_reports_verified():
     settings = Settings(companion_url=None, openai_api_key=None)
     pet = RecordingPet()
-    transcriber = FakeTranscriber("Zoro delete notes.txt", "yes, go ahead")
+
+    def _approve_with_nonce() -> str:
+        # Spoken approval must repeat the per-request phrase shown in the approval view.
+        pending = app.state.orchestrator.records
+        nonce = next(
+            r.approval.view.nonce for r in pending.values() if r.approval is not None
+        )
+        return f"yes, approve {nonce}"
+
+    transcriber = FakeTranscriber("Zoro delete notes.txt", _approve_with_nonce)
     suggester = FakeCriteriaSuggester([Criterion(type="file_absent", path="notes.txt")])
     planner_client = _FakePlannerClient(
         [
@@ -958,10 +968,10 @@ def test_voice_loop_hears_command_answers_approval_and_reports_verified():
         async with app.router.lifespan_context(app):
             transport = httpx.ASGITransport(app=app)
             async with httpx.AsyncClient(
-                transport=transport, base_url="http://brain.test"
+                transport=transport, base_url="http://127.0.0.1:7790"
             ) as http:
                 loop = VoiceLoop(
-                    brain_url="http://brain.test",
+                    brain_url="http://127.0.0.1:7790",
                     companion_url="",
                     wake="zoro",
                     once=True,
@@ -1042,10 +1052,10 @@ def test_voice_loop_denies_by_voice_and_ignores_unclear_answers():
         async with app.router.lifespan_context(app):
             transport = httpx.ASGITransport(app=app)
             async with httpx.AsyncClient(
-                transport=transport, base_url="http://brain.test"
+                transport=transport, base_url="http://127.0.0.1:7790"
             ) as http:
                 loop = VoiceLoop(
-                    brain_url="http://brain.test",
+                    brain_url="http://127.0.0.1:7790",
                     companion_url="",
                     wake="zoro",
                     once=True,
@@ -1097,10 +1107,10 @@ def test_voice_loop_ignores_speech_without_wake_word():
         async with app.router.lifespan_context(app):
             transport = httpx.ASGITransport(app=app)
             async with httpx.AsyncClient(
-                transport=transport, base_url="http://brain.test"
+                transport=transport, base_url="http://127.0.0.1:7790"
             ) as http:
                 loop = VoiceLoop(
-                    brain_url="http://brain.test",
+                    brain_url="http://127.0.0.1:7790",
                     companion_url="",
                     wake="zoro",
                     once=False,
@@ -1156,10 +1166,10 @@ def test_voice_loop_wake_word_only_then_follow_up_command():
         async with app.router.lifespan_context(app):
             transport = httpx.ASGITransport(app=app)
             async with httpx.AsyncClient(
-                transport=transport, base_url="http://brain.test"
+                transport=transport, base_url="http://127.0.0.1:7790"
             ) as http:
                 loop = VoiceLoop(
-                    brain_url="http://brain.test",
+                    brain_url="http://127.0.0.1:7790",
                     companion_url="",
                     wake="zoro",
                     once=True,
@@ -1215,10 +1225,10 @@ def test_voice_loop_surfaces_task_creation_errors():
         async with app.router.lifespan_context(app):
             transport = httpx.ASGITransport(app=app)
             async with httpx.AsyncClient(
-                transport=transport, base_url="http://brain.test"
+                transport=transport, base_url="http://127.0.0.1:7790"
             ) as http:
                 loop = VoiceLoop(
-                    brain_url="http://brain.test",
+                    brain_url="http://127.0.0.1:7790",
                     companion_url="",
                     wake="zoro",
                     once=False,
@@ -1269,14 +1279,15 @@ def test_voice_loop_sends_oops_pet_cue_when_task_creation_fails():
 
     async def scenario():
         brain = httpx.AsyncClient(
-            transport=httpx.MockTransport(brain_handler), base_url="http://brain.test"
+            transport=httpx.MockTransport(brain_handler),
+            base_url="http://127.0.0.1:7790",
         )
         pet_client = httpx.AsyncClient(
             transport=httpx.MockTransport(pet_handler), base_url="http://pet.test"
         )
         async with brain, pet_client:
             loop = VoiceLoop(
-                brain_url="http://brain.test",
+                brain_url="http://127.0.0.1:7790",
                 companion_url="http://pet.test",
                 wake="zoro",
                 once=True,

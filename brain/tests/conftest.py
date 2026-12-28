@@ -66,7 +66,11 @@ def make_client(settings, pet):
             pet=pet if pet_override is None else pet_override,
             **kwargs,
         )
-        client = TestClient(app)
+        client = TestClient(
+            app,
+            base_url="http://127.0.0.1:7790",
+            headers={"host": "127.0.0.1:7790"},
+        )
         client.__enter__()
         clients.append(client)
         return client, app.state.orchestrator

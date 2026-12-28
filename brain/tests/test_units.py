@@ -118,7 +118,6 @@ def test_every_text_rule_fires(rule, text):
         "git status",
         "git commit -m 'update docs'",
         "curl https://example.com/file.txt -o file.txt",
-        "powershell -NoProfile -Command Get-ChildItem",
         "chmod 755 run.sh",
         "taskkill /IM notepad.exe",
         "format",
@@ -136,6 +135,47 @@ def test_delete_rule_needs_a_command_position():
     # The word "delete" inside prose is not a command, but a command at the start is.
     assert check_text("please delete the draft later") == []
     assert check_text("delete draft.txt") != []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "cmd /c del important.txt",
+        'cmd /c "rd /s /q C:\\Users"',
+        'powershell -c "Remove-Item important.txt -Recurse"',
+        "powershell -NoProfile -Command Remove-Item important.txt",
+        "pwsh -c 'rm -rf build'",
+        "%comspec% /c del notes.txt",
+        "cmd /c del" + "ete x.txt",
+    ],
+)
+def test_shell_wrapped_delete_commands_are_flagged(text):
+    rules = {finding.rule for finding in check_text(text)}
+    assert "delete_command" in rules, (text, rules)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "powershell -NoProfile -Command Get-ChildItem",
+        "cmd",
+        "wt",
+        "regedit",
+        "start cmd /k echo hi",
+    ],
+)
+def test_launching_a_shell_or_system_tool_requires_approval(text):
+    rules = {finding.rule for finding in check_text(text)}
+    assert "shell_launch" in rules, (text, rules)
+
+
+def test_split_typed_wrapped_command_is_flagged():
+    actions = [
+        {"type": "type", "text": "cmd /c "},
+        {"type": "type", "text": "del notes.txt"},
+    ]
+    rules = {f.rule for f in assess_actions(actions)}
+    assert "delete_command" in rules
 
 
 @pytest.mark.parametrize(

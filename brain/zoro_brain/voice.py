@@ -722,11 +722,15 @@ _DENY_WORDS = frozenset(
 _CANCEL_WORDS = frozenset({"cancel", "abort", "nevermind", "quit"})
 
 
-def parse_reply(text: str) -> str:
+def parse_reply(text: str, nonce: str | None = None) -> str:
     """Classify a spoken answer to an approval prompt.
 
     Returns ``"approve"``, ``"deny"``, ``"cancel"`` or ``"unknown"``. Negations win over
     positive words ("okay, don't do it" is a denial), and unknown replies never approve.
+
+    When ``nonce`` is given (the per-request phrase shown with the approval, e.g.
+    "amber 42"), approval additionally requires that exact phrase to be spoken: ambient
+    "yes"/"ok"/"sure" in the room is classified as ``"unknown"`` and never approves.
     """
     cleaned = (text or "").lower().replace("n't", " not")
     tokens = _WORD_RE.findall(cleaned)
@@ -737,6 +741,17 @@ def parse_reply(text: str) -> str:
         return "cancel"
     if words & _DENY_WORDS:
         return "deny"
+    if nonce and nonce.strip():
+        phrase = tuple(_WORD_RE.findall(nonce.lower()))
+        if phrase:
+            size = len(phrase)
+            has_nonce = any(
+                tuple(tokens[i : i + size]) == phrase
+                for i in range(0, max(0, len(tokens) - size + 1))
+            )
+            if has_nonce and words & _APPROVE_WORDS:
+                return "approve"
+            return "unknown"
     if words & _APPROVE_WORDS:
         return "approve"
     return "unknown"
@@ -889,6 +904,8 @@ class VoiceLoop:
         planner: str = "auto",
         desktop: str = "auto",
         stop_recording: Callable[[], None] | None = None,
+        auth_token: str | None = None,
+        companion_token: str | None = None,
     ) -> None:
         if record is None:
             raise ValueError(
@@ -897,6 +914,8 @@ class VoiceLoop:
         self._stop_recording = stop_recording
         self._brain_url = brain_url.rstrip("/")
         self._companion_url = (companion_url or "").rstrip("/")
+        self._auth_token = auth_token or None
+        self._companion_token = (companion_token or auth_token) or None
         self.wake = wake
         self.once = once
         self._client = client
@@ -911,19 +930,44 @@ class VoiceLoop:
         self.desktop = desktop
         self.tasks_handled = 0
 
+    def _bearer(self, token: str | None) -> dict[str, str]:
+        return {"Authorization": f"Bearer {token}"} if token else {}
+
     # ---- lifecycle -----------------------------------------------------------------
     def _http(self) -> httpx.AsyncClient:
         if self._client is None:
-            self._client = httpx.AsyncClient(base_url=self._brain_url, timeout=60.0)
+            self._client = httpx.AsyncClient(
+                base_url=self._brain_url,
+                timeout=60.0,
+                headers=self._bearer(self._auth_token),
+            )
             self._owns_client = True
+        elif self._auth_token and "authorization" not in {
+            key.lower() for key in self._client.headers
+        }:
+            # An injected client (tests, embedding) still authenticates when a token
+            # was configured on the loop.
+            self._client.headers["Authorization"] = f"Bearer {self._auth_token}"
         return self._client
 
     def _pet_http(self) -> httpx.AsyncClient | None:
         if self._pet_client is None and self._companion_url:
             self._pet_client = httpx.AsyncClient(
-                base_url=self._companion_url, timeout=3.0
+                base_url=self._companion_url,
+                timeout=3.0,
+                headers=self._bearer(self._companion_token),
             )
             self._owns_pet_client = True
+        elif (
+            self._pet_client is not None
+            and self._companion_token
+            and (
+                "authorization" not in {key.lower() for key in self._pet_client.headers}
+            )
+        ):
+            self._pet_client.headers["Authorization"] = (
+                f"Bearer {self._companion_token}"
+            )
         return self._pet_client
 
     async def aclose(self) -> None:
@@ -1113,10 +1157,15 @@ class VoiceLoop:
         self, task: dict[str, Any], approval: dict[str, Any]
     ) -> None:
         reasons = "; ".join(str(reason) for reason in (approval.get("reasons") or []))
+        nonce = str(approval.get("nonce") or "").strip()
+        fingerprint = str(approval.get("fingerprint") or "").strip()
         self._say(
             f"Approval needed: {reasons or approval.get('summary') or 'review the pending actions'}"
         )
-        self._say('Say "approve", "deny" or "cancel".')
+        if nonce:
+            self._say(f'Say "approve {nonce}", "deny" or "cancel".')
+        else:
+            self._say('Say "approve", "deny" or "cancel".')
         for _ in range(self.max_questions):
             wav = await self._capture()
             if not wav:
@@ -1128,16 +1177,23 @@ class VoiceLoop:
                     raise
                 self._say(f"Speech-to-text problem: {exc.message}")
                 continue
-            intent = parse_reply(reply)
+            intent = parse_reply(reply, nonce=nonce or None)
             self._say(f'Heard: "{reply}" -> {intent}')
             if intent == "approve":
                 await self._resolve_approval(
-                    str(task["id"]), str(approval["id"]), "approve"
+                    str(task["id"]),
+                    str(approval["id"]),
+                    "approve",
+                    nonce=nonce or None,
+                    fingerprint=fingerprint or None,
                 )
                 return
             if intent == "deny":
                 await self._resolve_approval(
-                    str(task["id"]), str(approval["id"]), "deny"
+                    str(task["id"]),
+                    str(approval["id"]),
+                    "deny",
+                    fingerprint=fingerprint or None,
                 )
                 return
             if intent == "cancel":
@@ -1145,25 +1201,46 @@ class VoiceLoop:
                 return
             await self._pet(
                 "wait",
-                "Please say approve, deny or cancel.",
+                f'Please say "approve {nonce}", deny or cancel.'
+                if nonce
+                else "Please say approve, deny or cancel.",
                 duration_ms=4000,
                 priority=3,
             )
-        self._say(
-            "No clear answer heard; the approval is still pending (use the API or say it again)."
+        # Never leave an approval pending forever: after the last unclear answer, deny it
+        # explicitly (the task continues with the risky actions skipped).
+        self._say("No clear answer heard; denying the pending action.")
+        await self._resolve_approval(
+            str(task["id"]),
+            str(approval["id"]),
+            "deny",
+            note="no clear spoken answer (auto-denied)",
+            fingerprint=fingerprint or None,
         )
 
     async def _resolve_approval(
-        self, task_id: str, approval_id: str, decision: str
+        self,
+        task_id: str,
+        approval_id: str,
+        decision: str,
+        *,
+        nonce: str | None = None,
+        fingerprint: str | None = None,
+        note: str = "answered by voice",
     ) -> None:
+        body: dict[str, Any] = {
+            "approval_id": approval_id,
+            "decision": decision,
+            "note": note,
+        }
+        if nonce:
+            body["nonce"] = nonce
+        if fingerprint:
+            body["fingerprint"] = fingerprint
         try:
             response = await self._http().post(
                 f"/v1/sessions/{task_id}/approve",
-                json={
-                    "approval_id": approval_id,
-                    "decision": decision,
-                    "note": "answered by voice",
-                },
+                json=body,
             )
         except httpx.HTTPError as exc:
             self._say(f"Could not send the decision: {exc}")
@@ -1293,6 +1370,8 @@ def build_voice_loop(
         planner=planner,
         desktop=desktop,
         stop_recording=recorder.stop_event.set,  # type: ignore[attr-defined]
+        auth_token=os.environ.get("ZORO_AUTH_TOKEN") or None,
+        companion_token=os.environ.get("ZORO_PET_TOKEN") or None,
     )
 
 
@@ -1391,7 +1470,13 @@ def build_parser() -> argparse.ArgumentParser:
 async def _run_cli(args: argparse.Namespace) -> int:
     device = _resolve_device(args.device)
     brain_url = args.brain.rstrip("/")
-    async with httpx.AsyncClient(base_url=brain_url, timeout=30.0) as client:
+    token = os.environ.get("ZORO_AUTH_TOKEN") or ""
+    # 90 s: longer than the brain's criteria-suggester + task-creation budget, so a slow
+    # provider never looks like "brain unreachable" while the task actually started.
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    async with httpx.AsyncClient(
+        base_url=brain_url, timeout=90.0, headers=headers
+    ) as client:
         try:
             response = await client.get("/health")
             health = response.json() if response.status_code == 200 else None

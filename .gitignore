@@ -1,5 +1,6 @@
 # Rust companion build output
 /target/
+/target-gnu/
 
 # Python
 __pycache__/

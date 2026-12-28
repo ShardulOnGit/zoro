@@ -58,6 +58,21 @@ class Settings:
     stt_model: str = DEFAULT_STT_MODEL
     # Optional ISO-639-1 hint for speech-to-text (e.g. "en"); None lets the model auto-detect.
     stt_language: str | None = None
+    # Shared secret required as `Authorization: Bearer <token>` on every HTTP/WS request.
+    # None disables token auth (dev mode); the launcher always generates and passes one.
+    auth_token: str | None = None
+    # Explicit opt-in for non-loopback Host headers / remote binding. Loopback only by default.
+    allow_remote: bool = False
+    # Live-desktop tasks run one at a time (single mouse/keyboard/screen); extra live tasks
+    # wait in a FIFO queue of at most this many entries.
+    max_queued_tasks: int = 8
+    # Sliding-window limits (per process) for task creation and voice uploads.
+    tasks_per_minute: int = 120
+    voice_per_minute: int = 60
+    # Maximum tasks accepted per UTC day (cost guard against runaway loops).
+    daily_task_limit: int = 500
+    # Maximum accepted raw audio upload in bytes (enforced while streaming the body).
+    max_audio_upload_bytes: int = 10 * 1024 * 1024
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -85,4 +100,13 @@ class Settings:
             workspace=_env_optional("ZORO_WORKSPACE"),
             stt_model=_env("ZORO_STT_MODEL", DEFAULT_STT_MODEL),
             stt_language=_env_optional("ZORO_STT_LANGUAGE"),
+            auth_token=_env_optional("ZORO_AUTH_TOKEN"),
+            allow_remote=(_env("ZORO_ALLOW_REMOTE", "0") in ("1", "true", "yes")),
+            max_queued_tasks=int(_env_float("ZORO_MAX_QUEUED_TASKS", 8.0)),
+            tasks_per_minute=int(_env_float("ZORO_TASKS_PER_MINUTE", 120.0)),
+            voice_per_minute=int(_env_float("ZORO_VOICE_PER_MINUTE", 60.0)),
+            daily_task_limit=int(_env_float("ZORO_DAILY_TASK_LIMIT", 500.0)),
+            max_audio_upload_bytes=int(
+                _env_float("ZORO_MAX_AUDIO_UPLOAD_BYTES", float(10 * 1024 * 1024))
+            ),
         )

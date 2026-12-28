@@ -64,10 +64,25 @@ def approve(
     approval_id: str,
     decision: str = "approve",
     note: str | None = None,
+    *,
+    nonce: str | None = None,
+    fingerprint: str | None = None,
 ):
+    if decision == "approve" and nonce is None and fingerprint is None:
+        # Approvals are bound to the pending batch: pick up the nonce/fingerprint the API
+        # would show the reviewer (tests that pass an explicit nonce/fingerprint skip this).
+        current = client.get(f"/v1/tasks/{session_id}")
+        if current.status_code == 200:
+            pending = current.json().get("pending_approval") or {}
+            nonce = pending.get("nonce") or None
+            fingerprint = pending.get("fingerprint") or None
     body: dict[str, Any] = {"approval_id": approval_id, "decision": decision}
     if note is not None:
         body["note"] = note
+    if nonce is not None:
+        body["nonce"] = nonce
+    if fingerprint is not None:
+        body["fingerprint"] = fingerprint
     return client.post(f"/v1/sessions/{session_id}/approve", json=body)
 
 

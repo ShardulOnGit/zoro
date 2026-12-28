@@ -19,6 +19,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import logging
+import math
 from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator, Callable, Literal
 
@@ -41,7 +43,10 @@ from .models import (
     utc_now,
 )
 from .orchestrator import ApiError, DesktopFactory, Orchestrator, PlannerFactory
+from .security import RateLimiter, SecurityMiddleware
 from .voice import Transcriber, VoiceError, VoiceService, match_wake
+
+logger = logging.getLogger("zoro_brain.app")
 
 
 class TaskListResponse(BaseModel):
@@ -95,6 +100,9 @@ def create_app(
     app.state.settings = settings
     app.state.orchestrator = orchestrator
     app.state.voice_service = voice_service
+    # Host/Origin validation + bearer-token auth run before any route or body parsing.
+    app.add_middleware(SecurityMiddleware, settings=settings)
+    voice_limiter = RateLimiter(settings.voice_per_minute, 60.0)
 
     # ---- error handling ----------------------------------------------------------
     @app.exception_handler(ApiError)
@@ -138,10 +146,15 @@ def create_app(
         )
 
     @app.exception_handler(Exception)
-    async def _unhandled_error(_request: Any, exc: Exception) -> JSONResponse:
+    async def _unhandled_error(request: Request, exc: Exception) -> JSONResponse:
+        # Log the detail locally; never return internal exception text to callers.
+        logger.exception("Unhandled error on %s %s", request.method, request.url.path)
         return JSONResponse(
             status_code=500,
-            content=_error_payload("internal_error", f"{type(exc).__name__}: {exc}"),
+            content=_error_payload(
+                "internal_error",
+                "An unexpected internal error occurred. Check the Zoro logs for details.",
+            ),
         )
 
     # ---- health ------------------------------------------------------------------
@@ -159,9 +172,29 @@ def create_app(
 
     # ---- tasks -------------------------------------------------------------------
     @app.post("/v1/tasks", status_code=201, response_model=CreateTaskResponse)
-    async def create_task(request: TaskRequest) -> CreateTaskResponse:
+    async def create_task(request: TaskRequest, raw_request: Request) -> Any:
+        header_key = (raw_request.headers.get("idempotency-key") or "").strip()
+        if header_key and not request.idempotency_key:
+            if len(header_key) > 128:
+                raise ApiError(
+                    400,
+                    "invalid_idempotency_key",
+                    "Idempotency-Key is limited to 128 characters.",
+                )
+            request = request.model_copy(update={"idempotency_key": header_key})
         view = await orchestrator.create_task(request)
         return CreateTaskResponse(task=view)
+
+    @app.post("/v1/emergency-stop")
+    async def emergency_stop() -> JSONResponse:
+        cancelled = await orchestrator.emergency_stop()
+        return JSONResponse(
+            status_code=200,
+            content={
+                "ok": True,
+                "cancelled": [view.model_dump(mode="json") for view in cancelled],
+            },
+        )
 
     @app.get("/v1/tasks", response_model=TaskListResponse)
     async def list_tasks() -> TaskListResponse:
@@ -180,21 +213,48 @@ def create_app(
         return await orchestrator.approve(session_id, request)
 
     # ---- voice -------------------------------------------------------------------
+    def _voice_rate_checked() -> JSONResponse | None:
+        allowed, retry_after = voice_limiter.check()
+        if allowed:
+            return None
+        headers = {"Retry-After": str(max(1, int(math.ceil(retry_after))))}
+        return JSONResponse(
+            status_code=429,
+            content=_error_payload(
+                "rate_limited",
+                "Too many voice requests; slow down and try again shortly.",
+            ),
+            headers=headers,
+        )
+
     async def _read_audio(request: Request) -> bytes:
-        """Read a raw audio body, refusing obviously oversized uploads before buffering."""
+        """Read a raw audio body, enforcing the upload cap while streaming (not just Content-Length)."""
+        limit = max(1, int(settings.max_audio_upload_bytes))
         declared = request.headers.get("content-length")
         if declared is not None:
             with contextlib.suppress(ValueError):
-                if int(declared) > 16 * 1024 * 1024:
+                if int(declared) > limit:
                     raise VoiceError(
                         413, "audio_too_large", "Audio upload is too large."
                     )
-        return await request.body()
+        chunks: list[bytes] = []
+        total = 0
+        async for chunk in request.stream():
+            if not chunk:
+                continue
+            total += len(chunk)
+            if total > limit:
+                raise VoiceError(413, "audio_too_large", "Audio upload is too large.")
+            chunks.append(chunk)
+        return b"".join(chunks)
 
     @app.post("/v1/voice/transcribe", response_model=TranscribeResponse)
     async def transcribe_voice(
         request: Request, language: str | None = Query(default=None, max_length=16)
-    ) -> TranscribeResponse:
+    ) -> Any:
+        limited = _voice_rate_checked()
+        if limited is not None:
+            return limited
         audio = await _read_audio(request)
         text = await voice_service.transcribe(audio, language=language)
         return TranscribeResponse(transcript=text)
@@ -211,6 +271,9 @@ def create_app(
         desktop: Literal["auto", "sim", "live"] = Query(default="auto"),
         language: str | None = Query(default=None, max_length=16),
     ) -> JSONResponse:
+        limited = _voice_rate_checked()
+        if limited is not None:
+            return limited
         audio = await _read_audio(request)
         transcript = await voice_service.transcribe(audio, language=language)
         goal = match_wake(transcript, wake)

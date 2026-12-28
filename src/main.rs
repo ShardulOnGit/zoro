@@ -158,11 +158,17 @@ fn main() {
     let shared = Arc::new(Shared::new(port));
     let (cmd_tx, cmd_rx) = std::sync::mpsc::channel::<Cmd>();
     let hwnd_slot = Arc::new(AtomicIsize::new(0));
+    let auth_token = std::env::var("ZORO_PET_TOKEN")
+        .ok()
+        .or_else(|| std::env::var("ZORO_AUTH_TOKEN").ok())
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty());
     let ctx = Arc::new(api::ApiCtx {
         shared: shared.clone(),
         cmd_tx: cmd_tx.clone(),
         hwnd_slot: hwnd_slot.clone(),
         port,
+        auth_token,
     });
     if let Err(err) = std::thread::Builder::new()
         .name("zoro-api".into())

@@ -19,7 +19,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -29,6 +29,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 const MAX_HEADER_BYTES: usize = 32 * 1024;
 const MAX_BODY_BYTES: usize = 16 * 1024;
+const MAX_CONNECTIONS: usize = 64;
 const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
 pub struct ApiCtx {
@@ -36,6 +37,9 @@ pub struct ApiCtx {
     pub cmd_tx: Sender<Cmd>,
     pub hwnd_slot: Arc<AtomicIsize>,
     pub port: u16,
+    /// When set, every HTTP request and WebSocket handshake must present
+    /// `Authorization: Bearer <token>`. The launcher always sets one.
+    pub auth_token: Option<String>,
 }
 
 /// Bind the loopback listener. Called on the main thread so startup errors can
@@ -46,15 +50,41 @@ pub fn bind(port: u16) -> std::io::Result<TcpListener> {
 
 /// Accept loop; runs on a background thread for the life of the process.
 pub fn serve(listener: TcpListener, ctx: Arc<ApiCtx>) {
+    let active = Arc::new(AtomicUsize::new(0));
     for incoming in listener.incoming() {
         match incoming {
-            Ok(stream) => {
+            Ok(mut stream) => {
+                // Bound concurrent connection threads so a local flood cannot exhaust
+                // threads/handles: past the cap new connections get an immediate 503.
+                let previous = active.fetch_add(1, Ordering::SeqCst);
+                if previous >= MAX_CONNECTIONS {
+                    active.fetch_sub(1, Ordering::SeqCst);
+                    let _ = stream.set_write_timeout(Some(Duration::from_millis(250)));
+                    respond_err(
+                        &mut stream,
+                        503,
+                        "server_busy",
+                        "too many concurrent connections",
+                    );
+                    continue;
+                }
                 let ctx = ctx.clone();
-                let _ = thread::Builder::new()
+                let active_guard = active.clone();
+                let spawned = thread::Builder::new()
                     .name("zoro-conn".into())
                     .spawn(move || {
+                        struct ActiveGuard(Arc<AtomicUsize>);
+                        impl Drop for ActiveGuard {
+                            fn drop(&mut self) {
+                                self.0.fetch_sub(1, Ordering::SeqCst);
+                            }
+                        }
+                        let _guard = ActiveGuard(active_guard);
                         handle_connection(stream, &ctx);
                     });
+                if spawned.is_err() {
+                    active.fetch_sub(1, Ordering::SeqCst);
+                }
             }
             Err(err) => {
                 // Transient accept failures (e.g. a client that aborted early) must not kill the server.
@@ -311,6 +341,57 @@ fn origin_allowed(origin: &str) -> bool {
     hostname == "127.0.0.1" || hostname == "localhost" || hostname == "::1"
 }
 
+fn is_loopback_host(host: &str) -> bool {
+    let h = host.trim().to_ascii_lowercase();
+    let hostname = if let Some(stripped) = h.strip_prefix('[') {
+        match stripped.split(']').next() {
+            Some(name) => name.to_string(),
+            None => return false,
+        }
+    } else if h.matches(':').count() == 1 {
+        match h.split_once(':') {
+            Some((name, port)) if port.chars().all(|c| c.is_ascii_digit()) => name.to_string(),
+            _ => h.clone(),
+        }
+    } else {
+        h.clone()
+    };
+    hostname == "127.0.0.1" || hostname == "localhost" || hostname == "::1"
+}
+
+fn bearer_token(headers: &HashMap<String, String>) -> Option<&str> {
+    let raw = headers.get("authorization")?;
+    let (scheme, value) = raw.split_once(' ')?;
+    if !scheme.eq_ignore_ascii_case("bearer") {
+        return None;
+    }
+    let token = value.trim();
+    if token.is_empty() {
+        None
+    } else {
+        Some(token)
+    }
+}
+
+/// Constant-time token comparison; `expected == None` disables auth (dev mode).
+fn token_matches(provided: Option<&str>, expected: Option<&str>) -> bool {
+    let Some(expected) = expected else {
+        return true;
+    };
+    let Some(provided) = provided else {
+        return false;
+    };
+    let a = provided.as_bytes();
+    let b = expected.as_bytes();
+    let mut diff = (a.len() ^ b.len()) as u8;
+    for i in 0..a.len().max(b.len()) {
+        let x = *a.get(i).unwrap_or(&0);
+        let y = *b.get(i).unwrap_or(&0);
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
 fn route(req: Request, stream: &mut TcpStream, ctx: &ApiCtx) {
     if let Some(origin) = req.headers.get("origin") {
         if !origin_allowed(origin) {
@@ -322,6 +403,32 @@ fn route(req: Request, stream: &mut TcpStream, ctx: &ApiCtx) {
             );
             return;
         }
+    }
+    let host = req.headers.get("host").map(String::as_str).unwrap_or("");
+    if !is_loopback_host(host) {
+        respond_err(
+            stream,
+            403,
+            "forbidden_host",
+            "requests must be addressed to a loopback host (127.0.0.1 / localhost)",
+        );
+        return;
+    }
+    if !token_matches(bearer_token(&req.headers), ctx.auth_token.as_deref()) {
+        let body = json!({
+            "ok": false,
+            "error": "unauthorized",
+            "message": "A valid Authorization: Bearer token is required."
+        });
+        let bytes = serde_json::to_vec(&body).unwrap_or_default();
+        write_response(
+            stream,
+            401,
+            "application/json; charset=utf-8",
+            &bytes,
+            &[("WWW-Authenticate", "Bearer")],
+        );
+        return;
     }
     let path = req.path.as_str();
     match (req.method.as_str(), path) {
@@ -1004,6 +1111,40 @@ mod tests {
         assert!(!origin_allowed("http://localhost.evil.example"));
         assert!(!origin_allowed("null"));
         assert!(!origin_allowed("file://"));
+    }
+
+    #[test]
+    fn host_policy_only_allows_loopback() {
+        assert!(is_loopback_host("127.0.0.1:7788"));
+        assert!(is_loopback_host("localhost:7788"));
+        assert!(is_loopback_host("LOCALHOST"));
+        assert!(is_loopback_host("[::1]:7788"));
+        assert!(is_loopback_host("::1"));
+        assert!(!is_loopback_host(""));
+        assert!(!is_loopback_host("evil.example"));
+        assert!(!is_loopback_host("127.0.0.1.evil.example"));
+        assert!(!is_loopback_host("10.0.0.5:7788"));
+    }
+
+    #[test]
+    fn bearer_tokens_compare_in_constant_time_and_fail_closed() {
+        assert!(token_matches(None, None));
+        assert!(token_matches(Some("anything"), None));
+        assert!(!token_matches(None, Some("secret")));
+        assert!(!token_matches(Some(""), Some("secret")));
+        assert!(!token_matches(Some("secre"), Some("secret")));
+        assert!(!token_matches(Some("secret2"), Some("secret")));
+        assert!(token_matches(Some("secret3"), Some("secret3")));
+
+        let mut headers = HashMap::new();
+        headers.insert("authorization".to_string(), "Bearer abc123".to_string());
+        assert_eq!(bearer_token(&headers), Some("abc123"));
+        headers.insert("authorization".to_string(), "bearer   abc123 ".to_string());
+        assert_eq!(bearer_token(&headers), Some("abc123"));
+        headers.insert("authorization".to_string(), "Basic abc123".to_string());
+        assert_eq!(bearer_token(&headers), None);
+        headers.insert("authorization".to_string(), "Bearer ".to_string());
+        assert_eq!(bearer_token(&headers), None);
     }
 
     #[test]

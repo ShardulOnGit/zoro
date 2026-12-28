@@ -64,6 +64,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="with --voice: handle one spoken command (including its approval) and exit",
     )
+    parser.add_argument(
+        "--allow-remote",
+        action="store_true",
+        help="allow binding a non-loopback address (requires ZORO_AUTH_TOKEN; off by default)",
+    )
     return parser
 
 
@@ -142,6 +147,30 @@ def main(argv: list[str] | None = None) -> int:
         settings.companion_url = args.companion
     if args.workspace:
         settings.workspace = args.workspace
+    if args.allow_remote:
+        settings.allow_remote = True
+    if (
+        settings.host not in ("127.0.0.1", "localhost", "::1")
+        and not settings.allow_remote
+    ):
+        print(
+            f"Refusing to bind {settings.host!r}: Zoro Brain only listens on loopback by default. "
+            "Pass --allow-remote together with ZORO_AUTH_TOKEN to expose it deliberately.",
+            file=sys.stderr,
+        )
+        return 2
+    if not settings.auth_token:
+        if settings.allow_remote:
+            print(
+                "ZORO_AUTH_TOKEN is required when remote access is enabled.",
+                file=sys.stderr,
+            )
+            return 2
+        print(
+            "Warning: ZORO_AUTH_TOKEN is not set; the local API accepts unauthenticated "
+            "loopback requests (dev mode). The Zoro launcher always sets a token.",
+            file=sys.stderr,
+        )
     app = create_app(settings)
     if args.voice:
         wake = (args.wake or "").strip() or None
