@@ -184,9 +184,9 @@ Environment variables:
 | `ZORO_BRAIN_HOST` / `ZORO_BRAIN_PORT` | `127.0.0.1` / `7790` | Where the brain API listens. |
 | `ZORO_COMPANION_URL` | `http://127.0.0.1:7788` | Companion base URL. An explicitly empty value disables pet reactions. |
 | `ZORO_NO_PET` | unset | `1` disables pet reactions (same as an empty `ZORO_COMPANION_URL` or `--no-pet`). |
-| `OPENAI_API_KEY` | unset | Enables the real `openai` planner. Without it, only `sim` tasks run. |
-| `OPENAI_BASE_URL` | SDK default | Optional custom API base URL. |
-| `ZORO_MODEL` | `gpt-6.1-terra` | Responses model used with the `computer` tool. |
+| `OPENAI_API_KEY` | unset | Enables the real `openai` planner. Without it, only `sim` tasks run. Also works with a **Gemini API key** (see below). |
+| `OPENAI_BASE_URL` | SDK default | Optional custom API base URL. Set to `https://generativelanguage.googleapis.com/v1beta/openai/` for Gemini. |
+| `ZORO_MODEL` | `gpt-6.1-terra` | Model used by the planner. For Gemini, use e.g. `gemini-2.5-flash` or `gemini-2.5-pro`. |
 | `ZORO_PLANNER` | `auto` | Default planner when a request says `auto`: `auto`, `sim`, or `openai`. |
 | `ZORO_DESKTOP` | `auto` | Default desktop when a request says `auto`: `auto`, `sim`, or `live`. |
 | `ZORO_PLANNER_TIMEOUT` | `120` | Upper bound in seconds for one planner call. |
@@ -195,6 +195,28 @@ Environment variables:
 | `ZORO_WORKSPACE` | current dir | Root for live-desktop file criteria; paths may not escape it (`--workspace` overrides). |
 | `ZORO_STT_MODEL` | `gpt-4o-transcribe` | Speech-to-text model used by `/v1/voice*` and the voice loop. |
 | `ZORO_STT_LANGUAGE` | auto-detect | Optional ISO-639-1 hint (e.g. `en`) for speech-to-text. |
+
+### Running on Gemini
+
+Zoro works with a **Google Gemini API key** through Gemini's OpenAI-compatible layer
+([docs](https://aistudio.google.com/docs/openai)). Gemini's compat surface supports
+`chat.completions` with function calling, vision and audio — but not the Responses API
+that the OpenAI planner uses. Zoro detects a Gemini connection automatically (by base URL
+or model name) and switches to a dedicated `GeminiPlanner` that mirrors the same
+perceive → plan → gate → act → verify → report loop over `chat.completions`.
+
+```powershell
+$env:OPENAI_API_KEY = "YOUR_GEMINI_API_KEY"
+$env:OPENAI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
+$env:ZORO_MODEL = "gemini-2.5-flash"   # or gemini-2.5-pro
+python -m zoro_brain
+```
+
+The Gemini planner offers the same function tools (`computer`, `report_done`, `ask_user`,
+plus any MCP server tools), enforces `strict: true` schemas, caps actions at 10 per call,
+and feeds screenshots back as `image_url` data URIs. Verified live end-to-end with
+`gemini-2.5-flash`: scripted sim task → `write notes.txt hello` → independent
+verification → `completed`.
 
 ### How a task runs
 
@@ -346,7 +368,7 @@ cargo test                    # 63 passed: 55 companion + 8 launcher
 
 # Brain
 cd E:\Projects\zoro\brain
-python -m pytest              # 514 collected: 512 passed, 2 skipped (desktop-capture dependent)
+python -m pytest              # 528 collected: 526 passed, 2 skipped (desktop-capture dependent)
 ```
 
 What the brain suite covers:
@@ -361,6 +383,7 @@ What the brain suite covers:
 - `tests/test_i18n.py` — catalog completeness across languages, translation/fallback, `resolve_language` precedence, embed-safe JSON, and the setup/journal pages' `data-i18n` hooks and served catalog.
 - `tests/test_logging_setup.py` — rotating file handler writes under `<data_dir>/logs`, console-only fallback, idempotent reconfiguration, rotation on size, and console fallback on a broken log directory.
 - `tests/test_sapi_tts.py` — the Windows SAPI speaker: speaks via a fake `win32com`, degrades when SAPI or `win32com` is missing, speaks fire-and-forget, and `VoiceLoop._say` routes through the speaker.
+- `tests/test_gemini.py` — the Gemini planner (chat/completions surface): tool-call parsing (computer, report_done, ask_user), plain-text claims, action validation (cap + invalid filtering), assistant message cleaning, screenshot feedback with `image_url`, denial/verification-failure feedback, timeout and API error handling, tool schema offering, and MCP extra tools.
 
 The brain was also exercised live against the real Rust companion on port 7788 (`smoke_live.py`): 28/28 checks — the companion displayed `wait` with "Okay to proceed? Typed text runs a delete command.", `celebrate` with "Done! Deleted notes.txt." after approval, and `oops` with "Not actually done - I checked. I won't say it's finished." for a rejected false claim. This smoke run passed again after the voice changes. Live voice checks without a key: `/health` reports `voice_available: false`, `/v1/voice/transcribe` returns `400 invalid_audio` for bad bodies and `503 transcriber_unavailable` for valid WAV, and the microphone is visible to `python -m zoro_brain.voice --devices` / `--calibrate` (capture works; transcription itself needs `OPENAI_API_KEY`).
 
