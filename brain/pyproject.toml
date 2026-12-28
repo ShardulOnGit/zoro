@@ -10,6 +10,7 @@ dependencies = [
     "httpx>=0.27",
     "pillow>=10",
     "openai>=3.0",
+    "uiautomation>=2.0",
 ]
 
 [project.optional-dependencies]

@@ -6,6 +6,7 @@ GET  /health, /v1/health                  service + planner + voice availability
 POST /v1/tasks                            submit a task (201, runs in the background)
 GET  /v1/tasks                            list tasks (newest first)
 GET  /v1/tasks/{id}                       task snapshot (steps, claim, verification, stats)
+GET  /v1/perceive                          UIA snapshot of the foreground window (503 when unavailable)
 POST /v1/tasks/{id}/cancel                cancel a running / awaiting task
 POST /v1/tasks/{id}/question              answer a mid-task question (planner `ask_user`)
 POST /v1/sessions/{id}/approve            approve or deny a pending safety approval
@@ -57,6 +58,7 @@ from .models import (
     utc_now,
 )
 from .orchestrator import ApiError, DesktopFactory, Orchestrator, PlannerFactory
+from . import perception
 from .policies import (
     PoliciesResponse,
     PolicyError,
@@ -491,6 +493,13 @@ def create_app(
     @app.get("/v1/tasks", response_model=TaskListResponse)
     async def list_tasks() -> TaskListResponse:
         return TaskListResponse(tasks=orchestrator.list_tasks())
+
+    @app.get("/v1/perceive")
+    async def perceive() -> JSONResponse:
+        """UIA snapshot of the foreground window (Tier 2 perception)."""
+        report = perception.describe_foreground()
+        status = 200 if report is not None and report.get("available") else 503
+        return JSONResponse(status_code=status, content=report)
 
     @app.get("/v1/tasks/{task_id}", response_model=TaskView)
     async def get_task(task_id: str) -> TaskView:
