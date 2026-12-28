@@ -11,6 +11,7 @@ mod gfx;
 mod locals;
 mod net;
 mod overlay;
+mod personality;
 mod render;
 mod sprites;
 mod state;

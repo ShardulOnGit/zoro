@@ -433,7 +433,7 @@ fn route(req: Request, stream: &mut TcpStream, ctx: &ApiCtx) {
     let path = req.path.as_str();
     match (req.method.as_str(), path) {
         ("GET", "/health") | ("GET", "/v1/health") => {
-            let uptime_ms = ctx.shared.lock().uptime_ms;
+            let shared = ctx.shared.lock();
             respond_json(
                 stream,
                 200,
@@ -441,7 +441,8 @@ fn route(req: Request, stream: &mut TcpStream, ctx: &ApiCtx) {
                     "status": "ok",
                     "name": "zoro",
                     "version": VERSION,
-                    "uptime_ms": uptime_ms,
+                    "personality": shared.personality,
+                    "uptime_ms": shared.uptime_ms,
                     "api": {"host": "127.0.0.1", "port": ctx.port}
                 }),
             );

@@ -46,6 +46,8 @@ pub struct Snapshot {
     pub position: Position,
     /// How many times the user has petted Zoro this session.
     pub pets: u32,
+    /// Selected personality (playful | calm | focused) shaping local lines/timings.
+    pub personality: &'static str,
     /// Incremented whenever a field other than uptime_ms/position changes.
     pub seq: u64,
     pub uptime_ms: u64,
@@ -66,6 +68,7 @@ impl Snapshot {
             muted: false,
             position: Position { x: 0, y: 0 },
             pets: 0,
+            personality: "playful",
             seq: 0,
             uptime_ms: 0,
             api: ApiInfo {

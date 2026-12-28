@@ -779,6 +779,11 @@ pub fn run(
             return 1;
         };
         let now = Instant::now();
+        let personality = crate::personality::Personality::from_env();
+        {
+            let mut snap = shared.lock();
+            snap.personality = personality.name();
+        }
         let (icon, icon_owned) = make_icon();
         let mut overlay = Box::new(Overlay {
             hwnd: null_mut(),
@@ -786,7 +791,7 @@ pub fn run(
             shared,
             hwnd_slot,
             engine: Engine::new(now),
-            local: LocalBrain::new(),
+            local: LocalBrain::with_personality(personality),
             gfx,
             started: now,
             icon,

@@ -5,11 +5,10 @@
 //! never key codes). The rules are pure so they can be unit tested.
 
 use crate::anim::Engine;
+use crate::personality::Personality;
 use std::time::{Duration, Instant};
 
-pub const SLEEP_AFTER_MS: u64 = 90_000;
 pub const CURIOSITY_DELAY_MS: u64 = 350;
-pub const CURIOSITY_MS: u64 = 1_600;
 pub const TYPING_KEYS_IN_WINDOW: u32 = 6;
 pub const TYPING_LINGER_MS: u64 = 2_400;
 pub const WAKE_MS: u64 = 600;
@@ -27,6 +26,7 @@ pub struct Signals {
 }
 
 pub struct LocalBrain {
+    personality: Personality,
     asleep: bool,
     near_since: Option<Instant>,
     curious_armed: bool,
@@ -45,7 +45,13 @@ impl Default for LocalBrain {
 
 impl LocalBrain {
     pub fn new() -> Self {
+        Self::with_personality(Personality::Playful)
+    }
+
+    /// Build a local brain whose lines and timings come from `personality`.
+    pub fn with_personality(personality: Personality) -> Self {
         LocalBrain {
+            personality,
             asleep: false,
             near_since: None,
             curious_armed: true,
@@ -72,7 +78,7 @@ impl LocalBrain {
     pub fn update(&mut self, sig: &Signals, engine: &mut Engine) {
         let now = sig.now;
 
-        if sig.idle_ms >= SLEEP_AFTER_MS {
+        if sig.idle_ms >= self.personality.sleep_after_ms() {
             if !self.asleep {
                 self.asleep = true;
                 self.curious_until = None;
@@ -86,7 +92,7 @@ impl LocalBrain {
             self.wake_curious_until = Some(now + Duration::from_millis(WAKE_LINE_MS));
             self.curious_armed = false;
             self.near_since = None;
-            engine.local_say("Mmh? I'm up!", now, WAKE_LINE_MS);
+            engine.local_say(self.personality.wake_line(), now, WAKE_LINE_MS);
         }
 
         if !self.asleep {
@@ -96,8 +102,10 @@ impl LocalBrain {
                     && now.saturating_duration_since(since)
                         >= Duration::from_millis(CURIOSITY_DELAY_MS)
                 {
-                    self.curious_until = Some(now + Duration::from_millis(CURIOSITY_MS));
+                    self.curious_until =
+                        Some(now + Duration::from_millis(self.personality.curiosity_ms()));
                     self.curious_armed = false;
+                    engine.local_say(self.personality.curious_line(), now, WAKE_LINE_MS);
                 }
             } else {
                 // Leaving resets the hover trigger but must not cancel the wake-up moment.
@@ -279,6 +287,47 @@ mod tests {
             sig(t0 + Duration::from_millis(2601), 2601, false, 0),
         );
         assert_eq!(engine.displayed(), ("idle", "local"));
+    }
+
+    #[test]
+    fn calm_personality_sleeps_sooner_and_says_its_own_lines() {
+        let t0 = Instant::now();
+        let mut brain = LocalBrain::with_personality(crate::personality::Personality::Calm);
+        let mut engine = Engine::new(t0);
+        run(&mut brain, &mut engine, sig(t0, 0, false, 0));
+        assert_eq!(engine.displayed(), ("idle", "local"));
+
+        // Calm sleeps after 60s, not the playful 90s default.
+        run(
+            &mut brain,
+            &mut engine,
+            sig(t0 + Duration::from_millis(61_000), 61_000, false, 0),
+        );
+        assert!(brain.asleep());
+
+        // Waking says the calm line.
+        run(
+            &mut brain,
+            &mut engine,
+            sig(t0 + Duration::from_millis(62_000), 200, false, 0),
+        );
+        assert!(!brain.asleep());
+        assert_eq!(engine.visible_speech(), Some("Ah... I'm awake."));
+    }
+
+    #[test]
+    fn hovering_says_the_personality_curious_line() {
+        let t0 = Instant::now();
+        let mut brain = LocalBrain::with_personality(crate::personality::Personality::Focused);
+        let mut engine = Engine::new(t0);
+        run(&mut brain, &mut engine, sig(t0, 0, true, 0));
+        run(
+            &mut brain,
+            &mut engine,
+            sig(t0 + Duration::from_millis(400), 400, true, 0),
+        );
+        assert_eq!(engine.displayed(), ("curious", "local"));
+        assert_eq!(engine.visible_speech(), Some("Hmm, interesting."));
     }
 
     #[test]
