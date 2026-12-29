@@ -53,7 +53,8 @@ from .models import (
     VerificationResult,
     utc_now,
 )
-from .gemini import GeminiPlanner
+from .anthropic import AnthropicCriteriaSuggester, AnthropicPlanner
+from .gemini import ChatCompletionsPlanner
 from .gemini_voice import GeminiCriteriaSuggester
 from .planner import (
     OpenAIPlanner,
@@ -81,8 +82,8 @@ from .connections import (
     ConnectionStoreError,
     OpenAICredentials,
     credential_fingerprint,
-    is_gemini,
 )
+from .providers import is_anthropic, is_local, uses_chat_completions
 
 logger = logging.getLogger("zoro_brain.orchestrator")
 
@@ -365,6 +366,8 @@ class Orchestrator:
         self._mcp = mcp
         self._openai_client: Any = None
         self._openai_client_key: str | None = None
+        self._anthropic_client: Any = None
+        self._anthropic_client_key: str | None = None
         # Single-flight live desktop: one task drives the real mouse/keyboard/screen at a
         # time; additional live tasks wait (FIFO) in a bounded queue.
         self._live_lock = asyncio.Lock()
@@ -404,8 +407,18 @@ class Orchestrator:
         except ConnectionStoreError:
             return None
 
+    def _connection_ready(self, creds: OpenAICredentials) -> bool:
+        """True when the active connection can drive a planner.
+
+        A real API key is the normal case; a local (Ollama-style) server needs no
+        key, so it is ready even when ``creds.api_key`` is empty.
+        """
+        return creds.available or is_local(creds)
+
     def _has_openai(self) -> bool:
-        return self._planner_factory is not None or self.credentials().available
+        return self._planner_factory is not None or self._connection_ready(
+            self.credentials()
+        )
 
     def planner_available(self) -> dict[str, bool]:
         return {"sim": True, "openai": self._has_openai()}
@@ -445,7 +458,7 @@ class Orchestrator:
             )
         if planner_name == "openai" and self._planner_factory is None:
             creds = self.credentials()
-            if not creds.available:
+            if not self._connection_ready(creds):
                 raise ApiError(
                     503,
                     "planner_unavailable",
@@ -698,10 +711,11 @@ class Orchestrator:
                 await self._openai_client.close()
             self._openai_client = None
             self._openai_client_key = None
-        if self._openai_client is not None:
+        if self._anthropic_client is not None:
             with contextlib.suppress(Exception):
-                await self._openai_client.close()
-            self._openai_client = None
+                await self._anthropic_client.aclose()
+            self._anthropic_client = None
+            self._anthropic_client_key = None
         with contextlib.suppress(Exception):
             await self.pet.aclose()
 
@@ -759,7 +773,10 @@ class Orchestrator:
 
     async def _get_openai_client(self) -> Any:
         creds = self.credentials()
-        if not creds.available:
+        # Local (Ollama-style) servers do not require a real key; the OpenAI SDK
+        # still insists on a non-empty one, so supply a placeholder.
+        api_key = creds.api_key or ("ollama" if is_local(creds) else None)
+        if not api_key:
             raise ApiError(
                 503,
                 "connection_unavailable",
@@ -778,7 +795,7 @@ class Orchestrator:
                 f"The `openai` package is not installed: {exc}",
             ) from exc
         kwargs: dict[str, Any] = {
-            "api_key": creds.api_key,
+            "api_key": api_key,
             "max_retries": 1,
         }
         if creds.base_url:
@@ -790,6 +807,33 @@ class Orchestrator:
             with contextlib.suppress(Exception):
                 await old_client.close()
         return self._openai_client
+
+    async def _get_anthropic_client(self, creds: OpenAICredentials) -> Any:
+        """An httpx client for the Anthropic Messages API (cached per connection).
+
+        The AnthropicPlanner builds absolute ``{base_url}/v1/messages`` URLs and adds
+        the ``x-api-key`` / ``anthropic-version`` headers itself, so this client is
+        plain transport.
+        """
+        import httpx  # lazy: only Anthropic connections need it
+
+        if not (creds.api_key or ""):
+            raise ApiError(
+                503,
+                "connection_unavailable",
+                creds.error
+                or "No Anthropic API key is configured: add a connection with an API key.",
+            )
+        key = credential_fingerprint(creds)
+        if self._anthropic_client is not None and self._anthropic_client_key == key:
+            return self._anthropic_client
+        old_client = self._anthropic_client
+        self._anthropic_client = httpx.AsyncClient(timeout=120.0)
+        self._anthropic_client_key = key
+        if old_client is not None:
+            with contextlib.suppress(Exception):
+                await old_client.aclose()
+        return self._anthropic_client
 
     async def _derive_criteria(self, goal: str) -> list[Criterion]:
         """Ask the criteria suggester for checkable file criteria for a spoken goal."""
@@ -807,15 +851,24 @@ class Orchestrator:
             suggester = None
             self._criteria_suggester = None
         if suggester is None:
-            if not creds.available:
+            if not self._connection_ready(creds):
                 raise ApiError(
                     503,
                     "criteria_unavailable",
                     creds.error
                     or "`auto_criteria` needs an active OpenAI connection (for the criteria suggester) or explicit `success_criteria`.",
                 )
-            client = await self._get_openai_client()
-            if is_gemini(creds):
+            if is_anthropic(creds):
+                client = await self._get_anthropic_client(creds)
+                suggester = AnthropicCriteriaSuggester(
+                    client,
+                    model=creds.criteria_model,
+                    api_key=creds.api_key or "",
+                    workspace=self.settings.workspace,
+                    timeout_seconds=min(self.settings.planner_timeout_seconds, 45.0),
+                )
+            elif uses_chat_completions(creds):
+                client = await self._get_openai_client()
                 suggester = GeminiCriteriaSuggester(
                     client,
                     model=creds.criteria_model,
@@ -823,6 +876,7 @@ class Orchestrator:
                     timeout_seconds=min(self.settings.planner_timeout_seconds, 45.0),
                 )
             else:
+                client = await self._get_openai_client()
                 suggester = OpenAICriteriaSuggester(
                     client,
                     model=creds.criteria_model,
@@ -1318,22 +1372,32 @@ class Orchestrator:
         elif record.planner_name == "sim":
             planner = SimPlanner(req.sim_plan or [])
         else:
-            client = await self._get_openai_client()
+            creds = self.credentials()
             extra_tools: list[dict[str, Any]] = []
             if self._mcp is not None:
                 try:
                     extra_tools = await self._mcp.tools()
                 except Exception:  # noqa: BLE001 - MCP failure must not block planning
                     extra_tools = []
-            creds = self.credentials()
-            if is_gemini(creds):
-                planner = GeminiPlanner(
+            if is_anthropic(creds):
+                client = await self._get_anthropic_client(creds)
+                planner = AnthropicPlanner(
+                    client,
+                    model=creds.planner_model,
+                    api_key=creds.api_key or "",
+                    timeout_seconds=self.settings.planner_timeout_seconds,
+                    extra_tools=extra_tools,
+                )
+            elif uses_chat_completions(creds):
+                client = await self._get_openai_client()
+                planner = ChatCompletionsPlanner(
                     client,
                     model=creds.planner_model,
                     timeout_seconds=self.settings.planner_timeout_seconds,
                     extra_tools=extra_tools,
                 )
             else:
+                client = await self._get_openai_client()
                 planner = OpenAIPlanner(
                     client,
                     model=creds.planner_model,

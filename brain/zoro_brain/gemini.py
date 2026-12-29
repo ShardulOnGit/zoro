@@ -567,3 +567,10 @@ class GeminiPlanner:
         self._pending_report = []
         self._pending_unknown = []
         self._pending_mcp = []
+
+
+# GeminiPlanner is a provider-agnostic chat.completions planner: it drives any
+# endpoint that speaks the OpenAI chat.completions surface with function calling
+# (Gemini, OpenRouter, Ollama/local, ...). This alias makes that explicit where
+# the orchestrator routes planners.
+ChatCompletionsPlanner = GeminiPlanner
