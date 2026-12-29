@@ -23,7 +23,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [x86_64-pc-windows-gnu, aarch64-pc-windows-gnu]
+        # x64 only. ARM64 Windows is intentionally NOT built here: there is no
+        # `aarch64-pc-windows-gnu` target, ARM64 test binaries cannot execute on an
+        # x64 runner, and the MSVC ARM64 linker is not guaranteed on hosted runners.
+        # Producing ARM64 artifacts needs a dedicated ARM64 setup (see README).
+        target: [x86_64-pc-windows-gnu]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -126,23 +130,11 @@ jobs:
           name: zoro-x86_64-pc-windows-gnu
           path: dist/staged/x64
 
-      - name: Download ARM64 binaries
-        uses: actions/download-artifact@v4
-        with:
-          name: zoro-aarch64-pc-windows-gnu
-          path: dist/staged/arm64
-
       - name: Download x64 launcher
         uses: actions/download-artifact@v4
         with:
           name: zoro-launcher-x86_64-pc-windows-gnu
           path: dist/staged/x64
-
-      - name: Download ARM64 launcher
-        uses: actions/download-artifact@v4
-        with:
-          name: zoro-launcher-aarch64-pc-windows-gnu
-          path: dist/staged/arm64
 
       - name: Download frozen brain
         uses: actions/download-artifact@v4
