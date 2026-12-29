@@ -18,4 +18,5 @@ venv/
 # Packaging output (installer\build_dist.ps1)
 /dist/staged/
 /dist/*.zip
+/dist/installer/
 

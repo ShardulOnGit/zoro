@@ -66,6 +66,6 @@ Filename: "{app}\{#MyAppExeName}"; Description: "Start {#MyAppName} now"; Flags:
 
 [UninstallRun]
 ; Stop the supervised processes before removing files.
-Filename: "taskkill"; Parameters: "/F /IM zoro-launcher.exe"; Flags: runhidden skipifsilent
-Filename: "taskkill"; Parameters: "/F /IM zoro.exe"; Flags: runhidden skipifsilent
-Filename: "taskkill"; Parameters: "/F /IM zoro-brain.exe"; Flags: runhidden skipifsilent
+Filename: "taskkill"; Parameters: "/F /IM zoro-launcher.exe"; Flags: runhidden; RunOnceId: "ZoroKillLauncher"
+Filename: "taskkill"; Parameters: "/F /IM zoro.exe"; Flags: runhidden; RunOnceId: "ZoroKillPet"
+Filename: "taskkill"; Parameters: "/F /IM zoro-brain.exe"; Flags: runhidden; RunOnceId: "ZoroKillBrain"
