@@ -39,6 +39,7 @@ from .sapi_tts import Speaker
 import httpx
 
 from .config import DEFAULT_COMPANION_URL, DEFAULT_STT_MODEL, Settings
+from .connections import OpenAICredentials, is_gemini
 from .models import TERMINAL_STATUSES, Criterion
 
 DEFAULT_SAMPLE_RATE = 16000
@@ -799,6 +800,21 @@ def match_wake(transcript: str, wake: str | None) -> str | None:
 # ======================================================================================
 
 
+def effective_stt_model(creds: OpenAICredentials, settings: Settings) -> str:
+    """The speech-to-text model that will actually be used for the active connection.
+
+    Mirrors :meth:`VoiceService._build_transcriber`: for a Gemini connection the OpenAI
+    transcription model names (``gpt-4o-transcribe``, ``whisper-1``, ...) do not exist,
+    so unless an explicit ``gemini*`` STT model was configured we report (and use) the
+    planner model, which accepts audio input. The health endpoint uses this so it never
+    advertises a model the brain cannot actually call.
+    """
+    stt = creds.stt_model or settings.stt_model
+    if is_gemini(creds) and not stt.startswith("gemini"):
+        return creds.planner_model or settings.model or stt
+    return stt
+
+
 class VoiceService:
     """Turns WAV audio into transcripts for the brain API (raw bytes in, text out)."""
 
@@ -831,6 +847,34 @@ class VoiceService:
             return bool(creds.available)
         return bool(self.settings.openai_api_key)
 
+    def _build_transcriber(
+        self, client: Any, *, gemini: bool, stt_model: str, fallback_model: str
+    ) -> Transcriber:
+        """Build the transcriber for the active provider.
+
+        Gemini's compat layer has no ``audio.transcriptions`` endpoint, so a Gemini
+        connection uses :class:`GeminiTranscriber` (chat.completions ``input_audio``).
+        OpenAI transcription model names (``gpt-4o-transcribe``, ``whisper-1``, ...) do
+        not exist on Gemini, so unless an explicit ``gemini*`` STT model was configured
+        we fall back to the planner model, which accepts audio input.
+        """
+        if gemini:
+            from .gemini_voice import (
+                GeminiTranscriber,
+            )  # lazy: gemini_voice imports voice
+
+            model = (
+                stt_model
+                if stt_model.startswith("gemini")
+                else (fallback_model or stt_model)
+            )
+            return GeminiTranscriber(
+                client, model=model, language=self.settings.stt_language
+            )
+        return OpenAITranscriber(
+            client, model=stt_model, language=self.settings.stt_language
+        )
+
     async def _get_transcriber(self) -> Transcriber:
         if self._injected:
             if self._transcriber is None:
@@ -855,10 +899,16 @@ class VoiceService:
                         "transcriber_unavailable",
                         f"Speech-to-text client could not be created: {type(exc).__name__}: {exc}",
                     ) from exc
-                self._transcriber = OpenAITranscriber(
+                self._transcriber = self._build_transcriber(
                     client,
-                    model=self.settings.stt_model,
-                    language=self.settings.stt_language,
+                    gemini=is_gemini(
+                        OpenAICredentials(
+                            base_url=self.settings.openai_base_url,
+                            planner_model=self.settings.model,
+                        )
+                    ),
+                    stt_model=self.settings.stt_model,
+                    fallback_model=self.settings.model,
                 )
                 self._transcriber_key = key
             return self._transcriber
@@ -886,10 +936,11 @@ class VoiceService:
             if old is not None:
                 with contextlib.suppress(Exception):
                     await old.aclose()
-            self._transcriber = OpenAITranscriber(
+            self._transcriber = self._build_transcriber(
                 client,
-                model=creds.stt_model or self.settings.stt_model,
-                language=self.settings.stt_language,
+                gemini=is_gemini(creds),
+                stt_model=creds.stt_model or self.settings.stt_model,
+                fallback_model=creds.planner_model or self.settings.model,
             )
             self._transcriber_key = key
         return self._transcriber

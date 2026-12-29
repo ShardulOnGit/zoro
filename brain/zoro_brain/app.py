@@ -76,7 +76,13 @@ from .routines import (
     RoutineUpdateRequest,
 )
 from .security import RateLimiter, SecurityMiddleware
-from .voice import Transcriber, VoiceError, VoiceService, match_wake
+from .voice import (
+    Transcriber,
+    VoiceError,
+    VoiceService,
+    effective_stt_model,
+    match_wake,
+)
 
 logger = logging.getLogger("zoro_brain.app")
 
@@ -368,7 +374,7 @@ def create_app(
             planner_available=orchestrator.planner_available(),
             companion_url=settings.companion_url or None,
             voice_available=voice_service.available(),
-            stt_model=creds.stt_model,
+            stt_model=effective_stt_model(creds, settings),
             active_connection=active["id"] if active else None,
             connection_kind=active["kind"] if active else None,
         )

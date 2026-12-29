@@ -193,7 +193,7 @@ Environment variables:
 | `ZORO_MAX_VERIFY_RETRIES` | `2` | Failed completion claims tolerated before a task ends `unverified` (so up to 3 claims). |
 | `ZORO_EVENT_HISTORY` | `4000` | Events kept per session for WebSocket replay. |
 | `ZORO_WORKSPACE` | current dir | Root for live-desktop file criteria; paths may not escape it (`--workspace` overrides). |
-| `ZORO_STT_MODEL` | `gpt-4o-transcribe` | Speech-to-text model used by `/v1/voice*` and the voice loop. |
+| `ZORO_STT_MODEL` | `gpt-4o-transcribe` | Speech-to-text model used by `/v1/voice*` and the voice loop. On a Gemini connection this falls back to `ZORO_MODEL` unless you set a `gemini*` model here. |
 | `ZORO_STT_LANGUAGE` | auto-detect | Optional ISO-639-1 hint (e.g. `en`) for speech-to-text. |
 
 ### Running on Gemini
@@ -214,9 +214,18 @@ python -m zoro_brain
 
 The Gemini planner offers the same function tools (`computer`, `report_done`, `ask_user`,
 plus any MCP server tools), enforces `strict: true` schemas, caps actions at 10 per call,
-and feeds screenshots back as `image_url` data URIs. Verified live end-to-end with
-`gemini-2.5-flash`: scripted sim task → `write notes.txt hello` → independent
-verification → `completed`.
+and feeds screenshots back as `image_url` data URIs. Voice and auto-criteria work too:
+`GeminiTranscriber` does speech-to-text through `chat.completions` `input_audio` (Gemini
+has no `/audio/transcriptions` endpoint) and `GeminiCriteriaSuggester` proposes verifiable
+file criteria through `chat.completions` JSON output. For a Gemini connection the STT model
+defaults to your planner model (OpenAI transcription names like `gpt-4o-transcribe` do not
+exist on Gemini); set `ZORO_STT_MODEL` to a `gemini*` model to override. `/health` always
+reports the STT model the brain will actually use.
+
+Verified live end-to-end with `gemini-2.5-flash`: a scripted sim task ran
+`write notes.txt hello` → independent verification → `completed`; a real SAPI-spoken WAV
+("Create a notes file called notes.txt with the word hello") transcribed back correctly;
+and `auto_criteria` derived `file_equals notes.txt = hello` from the goal.
 
 ### How a task runs
 
@@ -368,7 +377,7 @@ cargo test                    # 63 passed: 55 companion + 8 launcher
 
 # Brain
 cd E:\Projects\zoro\brain
-python -m pytest              # 528 collected: 526 passed, 2 skipped (desktop-capture dependent)
+python -m pytest              # 544 collected: 542 passed, 2 skipped (desktop-capture dependent)
 ```
 
 What the brain suite covers:
@@ -384,6 +393,7 @@ What the brain suite covers:
 - `tests/test_logging_setup.py` — rotating file handler writes under `<data_dir>/logs`, console-only fallback, idempotent reconfiguration, rotation on size, and console fallback on a broken log directory.
 - `tests/test_sapi_tts.py` — the Windows SAPI speaker: speaks via a fake `win32com`, degrades when SAPI or `win32com` is missing, speaks fire-and-forget, and `VoiceLoop._say` routes through the speaker.
 - `tests/test_gemini.py` — the Gemini planner (chat/completions surface): tool-call parsing (computer, report_done, ask_user), plain-text claims, action validation (cap + invalid filtering), assistant message cleaning, screenshot feedback with `image_url`, denial/verification-failure feedback, timeout and API error handling, tool schema offering, and MCP extra tools.
+- `tests/test_gemini_voice.py` — the Gemini voice layer: `GeminiTranscriber` (input_audio request shape, language/prompt hints, timeout/empty/re-raise error codes), `GeminiCriteriaSuggester` (json_object response_format, workspace in the system prompt, markdown-fence stripping, invalid-criterion dropping), and `effective_stt_model` (Gemini falls back to the planner model; explicit `gemini*` STT wins; OpenAI unchanged).
 
 The brain was also exercised live against the real Rust companion on port 7788 (`smoke_live.py`): 28/28 checks — the companion displayed `wait` with "Okay to proceed? Typed text runs a delete command.", `celebrate` with "Done! Deleted notes.txt." after approval, and `oops` with "Not actually done - I checked. I won't say it's finished." for a rejected false claim. This smoke run passed again after the voice changes. Live voice checks without a key: `/health` reports `voice_available: false`, `/v1/voice/transcribe` returns `400 invalid_audio` for bad bodies and `503 transcriber_unavailable` for valid WAV, and the microphone is visible to `python -m zoro_brain.voice --devices` / `--calibrate` (capture works; transcription itself needs `OPENAI_API_KEY`).
 

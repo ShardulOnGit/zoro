@@ -916,6 +916,20 @@ def credential_fingerprint(creds: OpenAICredentials) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
 
+def is_gemini(creds: OpenAICredentials) -> bool:
+    """True when the active connection points at Gemini's OpenAI-compatible endpoint.
+
+    Gemini's compat layer (https://aistudio.google.com/docs/openai) exposes
+    ``chat.completions`` (with function calling, vision and ``input_audio``) but NOT
+    the Responses API or ``audio.transcriptions``. When this returns True the brain
+    must use the Gemini-specific planner / transcriber / criteria suggester instead
+    of the OpenAI Responses-API implementations. Detected by base URL or model name.
+    """
+    base = (creds.base_url or "").lower()
+    model = (creds.planner_model or "").lower()
+    return "generativelanguage.googleapis.com" in base or model.startswith("gemini")
+
+
 __all__ = [
     "CONNECTION_KINDS",
     "ConnectionStore",
@@ -931,6 +945,7 @@ __all__ = [
     "default_data_dir",
     "dpapi_protect",
     "dpapi_unprotect",
+    "is_gemini",
     "probe_connection",
     "validate_base_url",
 ]

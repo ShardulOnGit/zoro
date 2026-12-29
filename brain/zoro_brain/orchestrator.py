@@ -54,6 +54,7 @@ from .models import (
     utc_now,
 )
 from .gemini import GeminiPlanner
+from .gemini_voice import GeminiCriteriaSuggester
 from .planner import (
     OpenAIPlanner,
     Planner,
@@ -80,25 +81,13 @@ from .connections import (
     ConnectionStoreError,
     OpenAICredentials,
     credential_fingerprint,
+    is_gemini,
 )
 
 logger = logging.getLogger("zoro_brain.orchestrator")
 
 PlannerFactory = Callable[[TaskRequest, Any, Settings], Planner]
 DesktopFactory = Callable[[TaskRequest, Settings], Any]
-
-
-def _is_gemini(creds: OpenAICredentials) -> bool:
-    """True when the active connection points at Gemini's OpenAI-compatible endpoint.
-
-    Gemini's compat layer (https://aistudio.google.com/docs/openai) exposes
-    chat.completions but not the Responses API, so it needs GeminiPlanner
-    instead of OpenAIPlanner. We detect it by base URL or model name.
-    """
-    base = (creds.base_url or "").lower()
-    model = (creds.planner_model or "").lower()
-    return "generativelanguage.googleapis.com" in base or model.startswith("gemini")
-
 
 STAT_KEYS: tuple[str, ...] = (
     "planner_turns",
@@ -826,12 +815,20 @@ class Orchestrator:
                     or "`auto_criteria` needs an active OpenAI connection (for the criteria suggester) or explicit `success_criteria`.",
                 )
             client = await self._get_openai_client()
-            suggester = OpenAICriteriaSuggester(
-                client,
-                model=creds.criteria_model,
-                workspace=self.settings.workspace,
-                timeout_seconds=min(self.settings.planner_timeout_seconds, 45.0),
-            )
+            if is_gemini(creds):
+                suggester = GeminiCriteriaSuggester(
+                    client,
+                    model=creds.criteria_model,
+                    workspace=self.settings.workspace,
+                    timeout_seconds=min(self.settings.planner_timeout_seconds, 45.0),
+                )
+            else:
+                suggester = OpenAICriteriaSuggester(
+                    client,
+                    model=creds.criteria_model,
+                    workspace=self.settings.workspace,
+                    timeout_seconds=min(self.settings.planner_timeout_seconds, 45.0),
+                )
             self._criteria_suggester = suggester
             self._suggester_key = key
         try:
@@ -1329,7 +1326,7 @@ class Orchestrator:
                 except Exception:  # noqa: BLE001 - MCP failure must not block planning
                     extra_tools = []
             creds = self.credentials()
-            if _is_gemini(creds):
+            if is_gemini(creds):
                 planner = GeminiPlanner(
                     client,
                     model=creds.planner_model,
