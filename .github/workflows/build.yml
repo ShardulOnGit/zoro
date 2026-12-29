@@ -11,6 +11,10 @@ env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
   PYTHONUNBUFFERED: 1
+  # The cache + artifact-staging steps reference `target-gnu/`; without this cargo
+  # would build into the default `target/` and the staging steps would find no files
+  # (upload-artifact would warn-and-skip, leaving the package job with no artifact).
+  CARGO_TARGET_DIR: target-gnu
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
