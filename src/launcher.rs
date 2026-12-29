@@ -309,14 +309,21 @@ impl Child {
     }
 }
 
-/// Build the command line for the brain: frozen exe next to the launcher, else python.
+/// Build the command line for the brain. The frozen brain is looked for next to
+/// the launcher (portable/dev layout) and then in the `brain\` subfolder (the
+/// installer layout, where PyInstaller keeps `zoro-brain.exe` beside its
+/// `_internal\`). If neither exists, fall back to `python -m zoro_brain`.
 pub fn brain_command(exe_dir: &Path, config: &Config) -> Result<(String, Option<PathBuf>), String> {
-    let frozen = exe_dir.join("zoro-brain.exe");
-    if frozen.is_file() {
-        return Ok((
-            format!("\"{}\" --port {}", frozen.display(), config.brain_port),
-            None,
-        ));
+    for candidate in [
+        exe_dir.join("zoro-brain.exe"),
+        exe_dir.join("brain").join("zoro-brain.exe"),
+    ] {
+        if candidate.is_file() {
+            return Ok((
+                format!("\"{}\" --port {}", candidate.display(), config.brain_port),
+                None,
+            ));
+        }
     }
     let cwd = config
         .brain_cwd
@@ -982,6 +989,22 @@ mod tests {
         let (cmd, cwd) = brain_command(&dir, &Config::default()).unwrap();
         assert!(cmd.contains("python -m zoro_brain --port 7790"), "{cmd}");
         assert_eq!(cwd, Some(dir.clone()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn brain_command_finds_brain_subfolder() {
+        // Installer layout: the frozen brain lives in a `brain\` subfolder
+        // (PyInstaller onedir keeps zoro-brain.exe beside its _internal\), while
+        // the launcher sits in the app root next to zoro.exe.
+        let dir = std::env::temp_dir().join(format!("zoro-brain-cmd3-{}", std::process::id()));
+        let brain_dir = dir.join("brain");
+        std::fs::create_dir_all(&brain_dir).unwrap();
+        std::fs::write(brain_dir.join("zoro-brain.exe"), b"fake").unwrap();
+        let (cmd, cwd) = brain_command(&dir, &Config::default()).unwrap();
+        assert!(cmd.contains("zoro-brain.exe"), "{cmd}");
+        assert!(cmd.contains("brain"), "{cmd}");
+        assert!(cwd.is_none(), "frozen brain needs no working directory");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
