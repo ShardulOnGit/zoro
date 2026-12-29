@@ -650,6 +650,12 @@ def test_health_reports_voice_availability(client, make_client):
     assert body["stt_model"] == "whisper-test"
 
 
+def test_health_reports_offline_wake_availability(client):
+    body = client.get("/health").json()
+    # The offline wake-word probe is machine-dependent; only its type is asserted.
+    assert isinstance(body["offline_wake_available"], bool)
+
+
 def test_voice_endpoints_without_key_return_503(client):
     response = client.post(
         "/v1/voice/transcribe", content=_wav(120), headers=WAV_HEADERS
@@ -1386,3 +1392,133 @@ def test_voice_loop_sends_oops_pet_cue_when_task_creation_fails():
     assert cue["duration_ms"] == 5000 and cue["priority"] == 2
     assert "No verifiable success criteria" in cue["speech"]
     assert any("Could not start that task" in line for line in lines)
+
+
+# ======================================================================================
+# Offline wake word + push-to-talk modes
+# ======================================================================================
+
+
+class _FakeWakeListener:
+    """Minimal WakeWordListener stub: returns scripted transcripts, then None."""
+
+    def __init__(self, transcripts: list[str]) -> None:
+        self._transcripts = list(transcripts)
+        self.heard = 0
+
+    async def hear(self) -> str | None:
+        self.heard += 1
+        return self._transcripts.pop(0) if self._transcripts else None
+
+    async def aclose(self) -> None:
+        return None
+
+
+def test_voice_loop_hear_uses_offline_listener_and_never_touches_mic():
+    listener = _FakeWakeListener(["zoro make a file"])
+    mic_touched: list[bool] = []
+
+    async def record():
+        mic_touched.append(True)
+        return _wav(100, amp=0.3)
+
+    loop = VoiceLoop(
+        brain_url="http://127.0.0.1:7790",
+        record=record,
+        wake_listener=listener,
+        printer=lambda message: None,
+    )
+    result = asyncio.run(loop._hear())
+    assert result == "zoro make a file"
+    assert listener.heard == 1
+    # Offline mode bypasses the microphone + the brain's STT endpoint entirely.
+    assert mic_touched == []
+
+
+def test_voice_loop_cycle_offline_listener_applies_wake_word():
+    listener = _FakeWakeListener(["zoro create notes"])
+    loop = VoiceLoop(
+        brain_url="http://127.0.0.1:7790",
+        record=lambda: None,
+        wake="zoro",
+        wake_listener=listener,
+        printer=lambda message: None,
+    )
+    created: list[str] = []
+
+    async def fake_create_task(goal):
+        created.append(goal)
+        return {"id": "t1", "goal": goal}
+
+    async def fake_follow(task_id):
+        return None
+
+    loop._create_task = fake_create_task  # type: ignore[method-assign]
+    loop._follow = fake_follow  # type: ignore[method-assign]
+    handled = asyncio.run(loop._cycle())
+    assert handled is True
+    # match_wake strips the wake word; the remaining command becomes the goal.
+    assert created == ["create notes"]
+    assert loop.tasks_handled == 1
+
+
+def test_voice_loop_wait_for_ptt_fires_when_trigger_returns_true():
+    polls = {"n": 0}
+
+    def trigger() -> bool:
+        polls["n"] += 1
+        return polls["n"] >= 3  # fires on the third poll
+
+    loop = VoiceLoop(
+        brain_url="http://127.0.0.1:7790",
+        record=lambda: None,
+        ptt=True,
+        ptt_trigger=trigger,
+        poll_interval=0.001,
+        printer=lambda message: None,
+    )
+    assert asyncio.run(loop._wait_for_ptt()) is True
+    assert polls["n"] >= 3
+
+
+def test_voice_loop_wait_for_ptt_without_trigger_stays_idle():
+    loop = VoiceLoop(
+        brain_url="http://127.0.0.1:7790",
+        record=lambda: None,
+        ptt=True,
+        ptt_trigger=None,
+        poll_interval=0.001,
+        printer=lambda message: None,
+    )
+    # No trigger source: idle (False) rather than crash.
+    assert asyncio.run(loop._wait_for_ptt()) is False
+
+
+def test_voice_loop_ptt_cycle_treats_whole_utterance_as_command():
+    loop = VoiceLoop(
+        brain_url="http://127.0.0.1:7790",
+        record=lambda: None,
+        ptt=True,
+        ptt_trigger=lambda: True,
+        printer=lambda message: None,
+    )
+    created: list[str] = []
+
+    async def fake_hear():
+        return "create notes file please"
+
+    async def fake_create_task(goal):
+        created.append(goal)
+        return {"id": "t1", "goal": goal}
+
+    async def fake_follow(task_id):
+        return None
+
+    loop._hear = fake_hear  # type: ignore[method-assign]
+    loop._create_task = fake_create_task  # type: ignore[method-assign]
+    loop._follow = fake_follow  # type: ignore[method-assign]
+    handled = asyncio.run(loop._ptt_cycle())
+    assert handled is True
+    # Push-to-talk: the ENTIRE transcript is the goal - no wake word required.
+    assert created == ["create notes file please"]
+    assert loop.tasks_handled == 1

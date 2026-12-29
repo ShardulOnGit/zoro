@@ -72,6 +72,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="with --voice: speak aloud with the local Windows SAPI voice (default on; no API key needed)",
     )
     parser.add_argument(
+        "--offline",
+        action="store_true",
+        help="with --voice: hear the wake word with Windows local speech recognition (no STT API key)",
+    )
+    parser.add_argument(
+        "--ptt",
+        action="store_true",
+        help="with --voice: push-to-talk (press Enter/Space to speak one command) instead of always-on wake word",
+    )
+    parser.add_argument(
         "--allow-remote",
         action="store_true",
         help="allow binding a non-loopback address (requires ZORO_AUTH_TOKEN; off by default)",
@@ -91,7 +101,14 @@ def _local_url(host: str, port: int) -> str:
 
 
 async def _serve_with_voice(
-    app, settings: Settings, *, wake: str | None, once: bool
+    app,
+    settings: Settings,
+    *,
+    wake: str | None,
+    once: bool,
+    say: bool,
+    offline: bool,
+    ptt: bool,
 ) -> int:
     """Run the HTTP API and the microphone voice loop in one process."""
     has_openai = bool(settings.openai_api_key)
@@ -102,10 +119,14 @@ async def _serve_with_voice(
             has_openai = ConnectionStore(settings.data_dir).credentials().available
         except ConnectionStoreError:
             has_openai = False
-    if not has_openai:
+    # In offline mode the wake word is heard locally (no STT key). A planner
+    # connection is still needed for real tasks, but task-creation failures are
+    # reported gracefully by the loop, so we do not hard-gate here.
+    if not has_openai and not offline:
         print(
             "--voice needs an OpenAI connection (speech-to-text, automatic success criteria and the planner). "
-            "Add one in Connections, set OPENAI_API_KEY, or start the API without --voice.",
+            "Add one in Connections, set OPENAI_API_KEY, run with --offline for local speech "
+            "recognition, or start the API without --voice.",
             file=sys.stderr,
         )
         return 2
@@ -126,17 +147,28 @@ async def _serve_with_voice(
             companion_url=settings.companion_url or "",
             wake=wake,
             once=once,
-            say=args.say,
+            say=say,
+            offline=offline,
+            ptt=ptt,
             printer=lambda message: print(message, flush=True),
         )
-        print(
-            "Zoro voice ready. "
-            + (
+        if ptt:
+            mode = "Push-to-talk: press Enter or Space to speak one command."
+        elif offline:
+            mode = (
+                f'Offline wake word: say "{wake or "zoro"}, create notes.txt with hello".'
+                if wake
+                else "Offline: every utterance is a command."
+            )
+        else:
+            mode = (
                 f'Wake word: "{wake}" - say e.g. "{wake}, create notes.txt with hello".'
                 if wake
                 else "Every utterance is a command."
             )
-            + " Ctrl+C to stop.",
+        hearing = "local speech (offline)" if offline else "brain STT"
+        print(
+            f"Zoro voice ready. Hearing: {hearing}. {mode} Ctrl+C to stop.",
             flush=True,
         )
         try:
@@ -208,7 +240,15 @@ def main(argv: list[str] | None = None) -> int:
         wake = (args.wake or "").strip() or None
         try:
             return asyncio.run(
-                _serve_with_voice(app, settings, wake=wake, once=args.voice_once)
+                _serve_with_voice(
+                    app,
+                    settings,
+                    wake=wake,
+                    once=args.voice_once,
+                    say=args.say,
+                    offline=args.offline,
+                    ptt=args.ptt,
+                )
             )
         except KeyboardInterrupt:
             return 0

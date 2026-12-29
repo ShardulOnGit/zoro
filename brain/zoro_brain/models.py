@@ -397,6 +397,7 @@ class HealthResponse(BaseModel):
     companion_url: str | None
     voice_available: bool = False
     stt_model: str = ""
+    offline_wake_available: bool = False
     active_connection: str | None = None
     connection_kind: str | None = None
 

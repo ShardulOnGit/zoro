@@ -1005,6 +1005,9 @@ class VoiceLoop:
         auth_token: str | None = None,
         companion_token: str | None = None,
         speaker: Speaker | None = None,
+        wake_listener: Any = None,
+        ptt: bool = False,
+        ptt_trigger: Callable[[], Any] | None = None,
     ) -> None:
         if record is None:
             raise ValueError(
@@ -1024,6 +1027,12 @@ class VoiceLoop:
         self._record = record
         self._print = printer
         self._speaker = speaker
+        # Offline wake word: a local (no-API-key) speech listener. When set, _hear()
+        # uses it instead of capturing + posting audio to the brain's STT endpoint.
+        self._wake_listener = wake_listener
+        # Push-to-talk: record one utterance per trigger instead of always-on wake word.
+        self.ptt = ptt
+        self._ptt_trigger = ptt_trigger
         self.poll_interval = poll_interval
         self.max_questions = max(1, int(max_questions))
         self.planner = planner
@@ -1120,6 +1129,26 @@ class VoiceLoop:
             await pet.post("/v1/pet/react", json=payload)
 
     # ---- capture + transcribe ------------------------------------------------------
+    async def _hear(self) -> str | None:
+        """Return the transcript of one utterance, or None if nothing was heard.
+
+        Uses the offline local speech listener when one is configured (no API key
+        required); otherwise captures microphone audio and transcribes it through the
+        brain's STT endpoint. A :class:`VoiceError` from the STT path propagates so
+        the caller can apply its existing retry/abort policy; local-speech failures
+        are non-fatal and reported via ``_say``.
+        """
+        if self._wake_listener is not None:
+            try:
+                return await self._wake_listener.hear()
+            except Exception as exc:  # noqa: BLE001 - local speech failures are non-fatal
+                self._say(f"Local speech problem: {type(exc).__name__}: {exc}")
+                return None
+        wav = await self._capture()
+        if not wav:
+            return None
+        return await self._transcribe(wav)
+
     async def _capture(self) -> bytes | None:
         try:
             result = self._record()
@@ -1155,23 +1184,83 @@ class VoiceLoop:
 
     # ---- main loop -----------------------------------------------------------------
     async def run(self) -> int:
+        if self.ptt:
+            return await self._run_ptt()
         while True:
             handled = await self._cycle()
             if self.once and handled:
                 return 0
 
-    async def _cycle(self) -> bool:
-        wav = await self._capture()
-        if not wav:
+    # ---- push-to-talk loop ---------------------------------------------------------
+    async def _run_ptt(self) -> int:
+        """Push-to-talk: process one spoken command per trigger, then wait again.
+
+        Unlike the always-on wake-word loop there is no wake word and no continuous
+        listening: the loop idles until the PTT trigger fires, records a single
+        utterance and treats the whole transcript as the command.
+        """
+        while True:
+            handled = await self._ptt_cycle()
+            if self.once and handled:
+                return 0
+
+    async def _ptt_cycle(self) -> bool:
+        if not await self._wait_for_ptt():
             return False
+        self._say("Listening...")
         try:
-            transcript = await self._transcribe(wav)
+            transcript = await self._hear()
         except VoiceError as exc:
             if exc.error == "transcriber_unavailable":
                 raise
             self._say(f"Speech-to-text problem: {exc.message}")
             if exc.status == 503:
                 raise
+            return False
+        if not transcript or not transcript.strip():
+            self._say("Nothing heard.")
+            return False
+        goal = transcript.strip()
+        self._say(f'Heard: "{goal}"')
+        task = await self._create_task(goal)
+        if task is None:
+            return False
+        await self._follow(str(task["id"]))
+        self.tasks_handled += 1
+        return True
+
+    async def _wait_for_ptt(self) -> bool:
+        """Poll the injectable PTT trigger until it fires.
+
+        With no trigger configured the loop stays alive but idle (returns False after
+        a poll interval) rather than crashing, so a missing trigger source is safe.
+        """
+        if self._ptt_trigger is None:
+            await asyncio.sleep(self.poll_interval)
+            return False
+        while True:
+            try:
+                result = self._ptt_trigger()
+                if inspect.isawaitable(result):
+                    result = await result
+            except Exception:  # noqa: BLE001 - a broken trigger must not kill the loop
+                await asyncio.sleep(self.poll_interval)
+                continue
+            if result:
+                return True
+            await asyncio.sleep(self.poll_interval)
+
+    async def _cycle(self) -> bool:
+        try:
+            transcript = await self._hear()
+        except VoiceError as exc:
+            if exc.error == "transcriber_unavailable":
+                raise
+            self._say(f"Speech-to-text problem: {exc.message}")
+            if exc.status == 503:
+                raise
+            return False
+        if transcript is None:
             return False
         goal = match_wake(transcript, self.wake)
         if goal is None:
@@ -1180,15 +1269,14 @@ class VoiceLoop:
         if not goal:
             self._say(f'Heard: "{transcript}" -> listening for the command...')
             await self._pet("listen", "Yes?", duration_ms=4000, priority=2)
-            follow_wav = await self._capture()
-            if not follow_wav:
-                return False
             try:
-                follow_text = await self._transcribe(follow_wav)
+                follow_text = await self._hear()
             except VoiceError as exc:
                 if exc.error == "transcriber_unavailable":
                     raise
                 self._say(f"Speech-to-text problem: {exc.message}")
+                return False
+            if not follow_text:
                 return False
             stripped = match_wake(follow_text, self.wake)
             goal = (follow_text if stripped is None else stripped).strip()
@@ -1509,24 +1597,48 @@ def build_voice_loop(
     desktop: str = "auto",
     printer: Callable[[str], None] = print,
     say: bool = True,
+    offline: bool = False,
+    ptt: bool = False,
 ) -> VoiceLoop:
     """Create the default microphone-backed :class:`VoiceLoop`.
 
     When ``say`` is true (the default) Zoro speaks aloud through the local
-    Windows SAPI voice; no cloud call and no API key are involved.
+    Windows SAPI voice; no cloud call and no API key are involved. When ``offline``
+    is true the wake word is heard with Windows local speech recognition instead of
+    the brain's STT endpoint, so no API key is needed. When ``ptt`` is true the loop
+    is push-to-talk (press Enter/Space to speak one command) rather than always-on.
     """
     speaker = Speaker() if say else None
-    recorder = make_recorder(
-        device=device,
-        sample_rate=sample_rate,
-        threshold=threshold,
-        silence_ms=silence_ms,
-        max_seconds=max_seconds,
-        wait_seconds=wait_seconds,
-    )
 
-    async def record() -> bytes | None:
-        return await asyncio.to_thread(recorder)
+    wake_listener = None
+    if offline:
+        from .wake_word import create_local_listener  # lazy: only needed offline
+
+        wake_listener = create_local_listener(wake=wake or "zoro")
+
+    if offline:
+        # The local listener owns the microphone in offline mode; the sounddevice
+        # recorder is not used, so hand VoiceLoop a no-op recorder.
+        async def record() -> bytes | None:
+            return None
+
+        stop_recording: Callable[[], None] | None = None
+    else:
+        recorder = make_recorder(
+            device=device,
+            sample_rate=sample_rate,
+            threshold=threshold,
+            silence_ms=silence_ms,
+            max_seconds=max_seconds,
+            wait_seconds=wait_seconds,
+        )
+
+        async def record() -> bytes | None:
+            return await asyncio.to_thread(recorder)
+
+        stop_recording = recorder.stop_event.set  # type: ignore[attr-defined]
+
+    ptt_trigger = _console_ptt_trigger() if ptt else None
 
     return VoiceLoop(
         brain_url=brain_url,
@@ -1536,12 +1648,36 @@ def build_voice_loop(
         record=record,
         printer=printer,
         speaker=speaker,
+        wake_listener=wake_listener,
+        ptt=ptt,
+        ptt_trigger=ptt_trigger,
         planner=planner,
         desktop=desktop,
-        stop_recording=recorder.stop_event.set,  # type: ignore[attr-defined]
+        stop_recording=stop_recording,
         auth_token=os.environ.get("ZORO_AUTH_TOKEN") or None,
         companion_token=os.environ.get("ZORO_PET_TOKEN") or None,
     )
+
+
+def _console_ptt_trigger() -> Callable[[], bool]:
+    """A push-to-talk trigger backed by the console: Enter or Space fires it.
+
+    Uses ``msvcrt`` for a non-blocking key poll on Windows; on other platforms (or if
+    ``msvcrt`` is unavailable) it always returns False, so PTT then requires an
+    injected trigger instead of hanging.
+    """
+    try:
+        import msvcrt
+    except ImportError:  # pragma: no cover - non-Windows
+        return lambda: False
+
+    def trigger() -> bool:
+        if msvcrt.kbhit():
+            ch = msvcrt.getwch()
+            return ch in ("\r", "\n", " ")
+        return False
+
+    return trigger
 
 
 def _resolve_device(value: str | None) -> int | str | None:
@@ -1639,6 +1775,16 @@ def build_parser() -> argparse.ArgumentParser:
         default=True,
         help="speak aloud with the local Windows SAPI voice (default on; no API key needed)",
     )
+    parser.add_argument(
+        "--offline",
+        action="store_true",
+        help="use Windows local speech recognition for hearing (no STT API key needed)",
+    )
+    parser.add_argument(
+        "--ptt",
+        action="store_true",
+        help="push-to-talk: press Enter/Space to speak one command instead of always-on wake word",
+    )
     return parser
 
 
@@ -1668,11 +1814,12 @@ async def _run_cli(args: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
             return 1
-        if not health.get("voice_available"):
+        if not args.offline and not health.get("voice_available"):
             print(
                 "The brain has no speech-to-text configured.\n"
                 "Set OPENAI_API_KEY (optionally ZORO_STT_MODEL / ZORO_STT_LANGUAGE) and restart "
-                "`python -m zoro_brain`.",
+                "`python -m zoro_brain`, or run with --offline to use Windows local speech "
+                "recognition (no API key).",
                 file=sys.stderr,
             )
             return 2
@@ -1691,19 +1838,31 @@ async def _run_cli(args: argparse.Namespace) -> int:
             planner=args.planner,
             desktop=args.desktop,
             say=args.say,
+            offline=args.offline,
+            ptt=args.ptt,
             printer=lambda message: print(message, flush=True),
         )
         # Reuse the client that already passed the health check.
         loop._client = client  # noqa: SLF001
         loop._owns_client = False  # noqa: SLF001
-        print(
-            f"Zoro voice ready. Brain: {brain_url}. "
-            + (
+        if args.ptt:
+            mode = "Push-to-talk: press Enter or Space to speak one command."
+        elif args.offline:
+            mode = (
+                f'Offline wake word: say "{wake or "zoro"}, create notes.txt with hello".'
+                if wake
+                else "Offline: every utterance is a command."
+            )
+        else:
+            mode = (
                 f'Wake word: "{wake}" - say e.g. "{wake}, create notes.txt with hello".'
                 if wake
                 else "Every utterance is a command."
             )
-            + " Ctrl+C to stop.",
+        hearing = "local speech (offline)" if args.offline else "brain STT"
+        print(
+            f"Zoro voice ready. Brain: {brain_url}. Hearing: {hearing}. {mode} "
+            "Ctrl+C to stop.",
             flush=True,
         )
         try:

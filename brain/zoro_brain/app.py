@@ -25,6 +25,7 @@ import logging
 import math
 from contextlib import asynccontextmanager
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, AsyncIterator, Callable, Literal
 
@@ -83,8 +84,19 @@ from .voice import (
     effective_stt_model,
     match_wake,
 )
+from .wake_word import is_local_speech_available
 
 logger = logging.getLogger("zoro_brain.app")
+
+
+@lru_cache(maxsize=1)
+def _offline_wake_available() -> bool:
+    """Cached probe for Windows local speech recognition (used by /health).
+
+    The registry probe is cheap but /health is polled, so we resolve it once per
+    process. Failures are reported as False by :func:`is_local_speech_available`.
+    """
+    return is_local_speech_available()
 
 
 class TaskListResponse(BaseModel):
@@ -375,6 +387,7 @@ def create_app(
             companion_url=settings.companion_url or None,
             voice_available=voice_service.available(),
             stt_model=effective_stt_model(creds, settings),
+            offline_wake_available=_offline_wake_available(),
             active_connection=active["id"] if active else None,
             connection_kind=active["kind"] if active else None,
         )
