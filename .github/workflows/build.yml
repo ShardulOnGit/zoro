@@ -132,13 +132,13 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: zoro-x86_64-pc-windows-gnu
-          path: dist/staged/x64
+          path: dist/staged
 
       - name: Download x64 launcher
         uses: actions/download-artifact@v4
         with:
           name: zoro-launcher-x86_64-pc-windows-gnu
-          path: dist/staged/x64
+          path: dist/staged
 
       - name: Download frozen brain
         uses: actions/download-artifact@v4
@@ -193,11 +193,31 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Download portable zip
+      # Stage the binaries + frozen brain directly into dist/staged/ (the layout the
+      # .iss expects: ..\dist\staged\zoro.exe, zoro-launcher.exe, brain\*). Docs come
+      # from the repo checkout (..\LICENSE etc.). We stage from the artifacts rather
+      # than the portable zip because download-artifact does not auto-extract zips.
+      - name: Create staging directory
+        shell: pwsh
+        run: New-Item -ItemType Directory -Path dist/staged -Force
+
+      - name: Download x64 binaries
         uses: actions/download-artifact@v4
         with:
-          name: zoro-portable
-          path: dist
+          name: zoro-x86_64-pc-windows-gnu
+          path: dist/staged
+
+      - name: Download x64 launcher
+        uses: actions/download-artifact@v4
+        with:
+          name: zoro-launcher-x86_64-pc-windows-gnu
+          path: dist/staged
+
+      - name: Download frozen brain
+        uses: actions/download-artifact@v4
+        with:
+          name: zoro-brain-frozen
+          path: dist/staged/brain
 
       - name: Install Inno Setup 6
         shell: pwsh
