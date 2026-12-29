@@ -24,11 +24,12 @@ Only when you use a feature that needs it, and only to the service you configure
 
 1. **Planner / criteria requests** — the goal text, the current screen description
    (window titles and app names perceived locally), and the conversation with the
-   model go to the AI provider you picked in the connection picker
-   (OpenAI, Google Gemini, or an OpenAI-compatible URL you chose). Your API key is
-   sent only to that provider. A Gemini connection talks to
-   `generativelanguage.googleapis.com`; screenshots you send are included in those
-   requests.
+   model go to the AI provider you picked in the connection picker: OpenAI
+   (`api.openai.com`), Google Gemini (`generativelanguage.googleapis.com`), OpenRouter
+   (`openrouter.ai`), Anthropic (`api.anthropic.com`), or a local / OpenAI-compatible
+   server you name (e.g. Ollama on `localhost` — in which case nothing leaves your
+   machine). Your API key is sent only to that provider. Screenshots you send are
+   included in those requests.
 2. **Voice transcription** — if you use voice input, the recorded audio is sent to
    the configured speech-to-text provider (OpenAI by default; Google Gemini when
     you use a Gemini connection). The audio is used only to produce the transcript.

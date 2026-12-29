@@ -227,6 +227,36 @@ Verified live end-to-end with `gemini-2.5-flash`: a scripted sim task ran
 ("Create a notes file called notes.txt with the word hello") transcribed back correctly;
 and `auto_criteria` derived `file_equals notes.txt = hello` from the goal.
 
+### Supported providers
+
+Zoro detects the active connection's API surface (`zoro_brain/providers.py`) and routes to
+the right planner, criteria suggester and — where the provider has one — speech-to-text:
+
+| Provider | Detected by | Planner | STT (voice input) |
+|---|---|---|---|
+| **OpenAI** | default (`api.openai.com` or no base URL) | `OpenAIPlanner` (Responses API + `computer` tool) | yes (`audio.transcriptions`) |
+| **Gemini** | base URL `generativelanguage.googleapis.com` or a `gemini*` model | `ChatCompletionsPlanner` | yes (`input_audio`) — see [Running on Gemini](#running-on-gemini) |
+| **OpenRouter** | base URL `openrouter.ai` | `ChatCompletionsPlanner` | no |
+| **Ollama / local** | base URL on `localhost` / `127.0.0.1` | `ChatCompletionsPlanner` | no |
+| **Anthropic** | base URL `anthropic.com` or a `claude*` model | `AnthropicPlanner` (Messages API over httpx, no SDK) | no |
+| **Demo** | `demo` connection / `sim` planner | `SimPlanner` | no (keyless, offline) |
+
+`ChatCompletionsPlanner` is the provider-agnostic `chat.completions` planner (an alias of
+`GeminiPlanner`) shared by Gemini, OpenRouter and Ollama/local. The Anthropic planner speaks
+the Messages API (`tool_use` / `tool_result` blocks, base64 image screenshots, a top-level
+`system` string). A local Ollama-style server needs no key — the brain supplies a placeholder.
+Voice *input* is an OpenAI/Gemini feature; on the other providers Zoro still plans, gates,
+acts and verifies, and the `/v1/voice*` HTTP endpoints keep working for those two.
+
+```powershell
+# OpenRouter
+$env:OPENAI_API_KEY = "sk-or-..."; $env:OPENAI_BASE_URL = "https://openrouter.ai/api/v1"; $env:ZORO_MODEL = "openai/gpt-4o"
+# Ollama (local, keyless)
+$env:OPENAI_BASE_URL = "http://localhost:11434/v1"; $env:ZORO_MODEL = "llama3"
+# Anthropic
+$env:OPENAI_API_KEY = "sk-ant-..."; $env:OPENAI_BASE_URL = "https://api.anthropic.com"; $env:ZORO_MODEL = "claude-sonnet-4"
+```
+
 ### How a task runs
 
 1. **Plan (perceive + decide).** The planner receives the goal, criteria and environment description. The OpenAI planner uses the Responses API with the batched `computer` tool plus a strict `report_done(summary)` function; after every action batch it gets a fresh screenshot (`computer_call_output` with a downscaled PNG) and is chained with `previous_response_id`. A plain-text final answer with no tool calls is also treated as a completion claim.
@@ -379,7 +409,7 @@ cargo test                    # 63 passed: 55 companion + 8 launcher
 
 # Brain
 cd E:\Projects\zoro\brain
-python -m pytest              # 564 collected: 563 passed, 1 skipped (desktop-capture dependent)
+python -m pytest              # 604 collected: 603 passed, 1 skipped (desktop-capture dependent)
 ```
 
 What the brain suite covers:
@@ -397,6 +427,9 @@ What the brain suite covers:
 - `tests/test_gemini.py` — the Gemini planner (chat/completions surface): tool-call parsing (computer, report_done, ask_user), plain-text claims, action validation (cap + invalid filtering), assistant message cleaning, screenshot feedback with `image_url`, denial/verification-failure feedback, timeout and API error handling, tool schema offering, and MCP extra tools.
 - `tests/test_gemini_voice.py` — the Gemini voice layer: `GeminiTranscriber` (input_audio request shape, language/prompt hints, timeout/empty/re-raise error codes), `GeminiCriteriaSuggester` (json_object response_format, workspace in the system prompt, markdown-fence stripping, invalid-criterion dropping), and `effective_stt_model` (Gemini falls back to the planner model; explicit `gemini*` STT wins; OpenAI unchanged).
 - `tests/test_wake_word.py` — the offline wake word: the availability probe never raises, the PowerShell script builder (wake word + aliases + language), heard-line parsing, `UnavailableWakeWordListener`, and `WindowsSpeechListener.hear` against a fake subprocess runner (wake detection, non-wake skip, timeout, error wrapping) — no microphone required.
+- `tests/test_providers.py` — provider detection: every provider (Gemini/OpenRouter/Ollama/Anthropic/OpenAI/demo) is identified by base URL or model, the `uses_chat_completions` / `is_anthropic` / `is_local` predicates, malformed/empty credentials never raise, and `ChatCompletionsPlanner is GeminiPlanner`.
+- `tests/test_anthropic.py` — the Anthropic Messages-API adapter against a fake httpx client: planner tool-call parsing (computer/report_done/ask_user), action validation, non-200/timeout errors, screenshot `tool_result` + base64 image feedback, and the criteria suggester (no tools, workspace in the system prompt, fence stripping, `TimeoutError`).
+- `tests/test_provider_routing.py` — the orchestrator routes each provider to the right planner: spy planners prove Anthropic→`AnthropicPlanner`, Gemini/OpenRouter/Ollama(keyless)→`ChatCompletionsPlanner`, OpenAI→`OpenAIPlanner`.
 
 The brain was also exercised live against the real Rust companion on port 7788 (`smoke_live.py`): 28/28 checks — the companion displayed `wait` with "Okay to proceed? Typed text runs a delete command.", `celebrate` with "Done! Deleted notes.txt." after approval, and `oops` with "Not actually done - I checked. I won't say it's finished." for a rejected false claim. This smoke run passed again after the voice changes. Live voice checks without a key: `/health` reports `voice_available: false`, `/v1/voice/transcribe` returns `400 invalid_audio` for bad bodies and `503 transcriber_unavailable` for valid WAV, and the microphone is visible to `python -m zoro_brain.voice --devices` / `--calibrate` (capture works; transcription itself needs `OPENAI_API_KEY`).
 
