@@ -25,10 +25,13 @@ Only when you use a feature that needs it, and only to the service you configure
 1. **Planner / criteria requests** — the goal text, the current screen description
    (window titles and app names perceived locally), and the conversation with the
    model go to the AI provider you picked in the connection picker
-   (OpenAI or an OpenAI-compatible URL you chose). Your API key is sent only to
-   that provider.
+   (OpenAI, Google Gemini, or an OpenAI-compatible URL you chose). Your API key is
+   sent only to that provider. A Gemini connection talks to
+   `generativelanguage.googleapis.com`; screenshots you send are included in those
+   requests.
 2. **Voice transcription** — if you use voice input, the recorded audio is sent to
-   the configured speech-to-text provider (OpenAI by default).
+   the configured speech-to-text provider (OpenAI by default; Google Gemini when
+    you use a Gemini connection). The audio is used only to produce the transcript.
 3. **MCP tool calls** — if you configure MCP servers (`ZORO_MCP_SERVERS`), the tool
    calls the planner makes are sent to those servers. They are local processes you
    choose; review what each server can do before adding it.
