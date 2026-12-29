@@ -39,11 +39,22 @@ class FakeWin32:
 
 
 def _install_fake(monkeypatch, fake: FakeWin32) -> None:
-    """Make ``import win32com.client`` inside speak() return our fake."""
+    """Make ``import win32com.client`` inside speak() return our fake.
+
+    ``pythoncom`` is faked too so the speak thread performs no real COM
+    initialization: a real ``CoInitialize`` can be slow or contend for the COM
+    apartment under full-suite load, which made the fire-and-forget assertion
+    flaky. With both faked, the thread body is fast and deterministic.
+    """
     pkg = SimpleNamespace()
     pkg.client = fake
     monkeypatch.setitem(sys.modules, "win32com", pkg)
     monkeypatch.setitem(sys.modules, "win32com.client", fake)
+    monkeypatch.setitem(
+        sys.modules,
+        "pythoncom",
+        SimpleNamespace(CoInitialize=lambda: None, CoUninitialize=lambda: None),
+    )
 
 
 def _wait_for(condition, timeout: float = 5.0) -> bool:
@@ -103,12 +114,14 @@ def test_speak_is_fire_and_forget(monkeypatch) -> None:
     speaker.speak("first")
     speaker.speak("second")
 
-    # Both utterances were queued immediately (non-blocking).
-    assert _wait_for(lambda: voice.spoken == ["first", "second"])
+    # Both utterances were queued immediately (non-blocking). Each speak() runs on
+    # its own daemon thread, so the completion ORDER is not deterministic; assert
+    # membership, not sequence.
+    assert _wait_for(lambda: set(voice.spoken) == {"first", "second"})
 
     # Empty text does nothing.
     speaker.speak("")
-    assert voice.spoken == ["first", "second"]
+    assert set(voice.spoken) == {"first", "second"}
 
 
 # ---- VoiceLoop integration --------------------------------------------------------
