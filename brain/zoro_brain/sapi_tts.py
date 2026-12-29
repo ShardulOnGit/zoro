@@ -39,8 +39,13 @@ class Speaker:
         return self._available
 
     def speak(self, text: str) -> None:
-        """Speak ``text`` aloud (best effort, never raises, never blocks)."""
-        if not text:
+        """Speak ``text`` aloud (best effort, never raises, never blocks).
+
+        A no-op when the speaker is unavailable: there is no point spawning a
+        background thread that can only fail, and doing so would import the real
+        COM stack (``pythoncom`` / ``win32com``) off-thread for nothing.
+        """
+        if not text or not self._available:
             return
 
         def _speak() -> None:

@@ -111,16 +111,21 @@ def test_speak_is_fire_and_forget(monkeypatch) -> None:
     _install_fake(monkeypatch, FakeWin32(voice))
 
     speaker = Speaker()
+
+    # Core fire-and-forget contract: speak() never blocks. It hands each utterance
+    # to its own daemon thread and returns immediately (empty text is a no-op).
+    started = time.monotonic()
     speaker.speak("first")
     speaker.speak("second")
-
-    # Both utterances were queued immediately (non-blocking). Each speak() runs on
-    # its own daemon thread, so the completion ORDER is not deterministic; assert
-    # membership, not sequence.
-    assert _wait_for(lambda: set(voice.spoken) == {"first", "second"})
-
-    # Empty text does nothing.
     speaker.speak("")
+    assert time.monotonic() - started < 1.0, "speak() blocked instead of returning"
+
+    # The two non-empty utterances are dispatched on those daemon threads. One
+    # thread per call means completion ORDER is not deterministic, so wait for both
+    # (membership, not sequence). The threads do only fake work and finish in
+    # milliseconds; the generous timeout merely absorbs transient thread contention
+    # when the whole suite is running.
+    assert _wait_for(lambda: set(voice.spoken) == {"first", "second"}, timeout=15.0)
     assert set(voice.spoken) == {"first", "second"}
 
 
