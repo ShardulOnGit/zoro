@@ -56,6 +56,8 @@ const IDM_MUTE: u32 = 2;
 const IDM_RESET_POS: u32 = 3;
 const IDM_QUIT: u32 = 4;
 const IDM_ASK: u32 = 5;
+const IDM_JOURNAL: u32 = 6;
+const IDM_SETUP: u32 = 7;
 
 /// Key-down timestamps (last few seconds). No key codes are ever recorded.
 static KEY_TIMES: LazyLock<Mutex<VecDeque<Instant>>> =
@@ -621,11 +623,20 @@ impl Overlay {
                 "Mute speech"
             });
             let reset_label = wide("Reset position");
-            let ask_label = wide("Ask Zoro");
+            let ask_label = wide("Ask Zoro…\tCtrl+Alt+Space");
+            let journal_label = wide("Open activity journal");
+            let setup_label = wide("Open setup…");
             let quit_label = wide("Quit Zoro");
             let pause_flags = MF_STRING | if paused { MF_CHECKED } else { 0 };
             let mute_flags = MF_STRING | if muted { MF_CHECKED } else { 0 };
             AppendMenuW(menu, MF_STRING, IDM_ASK as usize, ask_label.as_ptr());
+            AppendMenuW(
+                menu,
+                MF_STRING,
+                IDM_JOURNAL as usize,
+                journal_label.as_ptr(),
+            );
+            AppendMenuW(menu, MF_STRING, IDM_SETUP as usize, setup_label.as_ptr());
             AppendMenuW(menu, MF_SEPARATOR, 0, null());
             AppendMenuW(menu, pause_flags, IDM_PAUSE as usize, pause_label.as_ptr());
             AppendMenuW(menu, mute_flags, IDM_MUTE as usize, mute_label.as_ptr());
@@ -653,6 +664,8 @@ impl Overlay {
             let _ = &mut pt;
             match cmd as u32 {
                 IDM_ASK => crate::command::show_bar(),
+                IDM_JOURNAL => crate::command::open_journal(),
+                IDM_SETUP => crate::command::open_setup(),
                 IDM_PAUSE => self.toggle_pause(),
                 IDM_MUTE => self.toggle_mute(),
                 IDM_RESET_POS => self.reset_position(),
@@ -886,11 +899,12 @@ pub fn run(
 
         let mut msg: MSG = std::mem::zeroed();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
-            // When the command bar is visible, Tab/Enter navigation belongs to it.
+            // When the command bar is visible, Tab/Enter/Esc belong to it: a handled
+            // message must not be translated or dispatched a second time.
             if !crate::command::handle_navigation(&msg) {
                 TranslateMessage(&msg);
+                DispatchMessageW(&msg);
             }
-            DispatchMessageW(&msg);
         }
         msg.wParam as i32
     }

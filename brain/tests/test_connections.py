@@ -537,6 +537,159 @@ def test_probe_timeout_and_network_error():
     assert "ConnectError" in result["message"]
 
 
+def test_probe_gemini_speaks_chat_completions_with_bearer_key():
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["url"] = str(request.url)
+        seen["auth"] = request.headers.get("authorization")
+        seen["body"] = json.loads(request.content)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "pong"}}]})
+
+    runtime = _runtime(
+        kind="openai_compatible",
+        name="Gemini",
+        base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
+        api_key="AIza-secret-key",
+        planner_model="gemini-2.5-flash",
+    )
+    result = _run_probe(runtime, handler)
+    assert result["ok"] is True, result
+    assert result["status_code"] == 200
+    assert result["model"] == "gemini-2.5-flash"
+    assert seen["url"] == (
+        "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+    )
+    assert seen["auth"] == "Bearer AIza-secret-key"
+    assert seen["body"]["model"] == "gemini-2.5-flash"
+    assert seen["body"]["messages"][0]["role"] == "user"
+    assert seen["body"]["max_tokens"] > 0
+    # Gemini's compat layer has no Responses API: never send it there.
+    assert "tools" not in seen["body"]
+    assert "chat completions" in result["message"]
+
+
+def test_probe_openrouter_uses_chat_completions():
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["url"] = str(request.url)
+        seen["auth"] = request.headers.get("authorization")
+        return httpx.Response(200, json={"choices": []})
+
+    runtime = _runtime(
+        kind="openai_compatible",
+        name="OpenRouter",
+        base_url="https://openrouter.ai/api/v1",
+        api_key="sk-or-secret",
+        planner_model="openai/gpt-4o",
+    )
+    result = _run_probe(runtime, handler)
+    assert result["ok"] is True, result
+    assert seen["url"] == "https://openrouter.ai/api/v1/chat/completions"
+    assert seen["auth"] == "Bearer sk-or-secret"
+
+
+def test_probe_local_ollama_needs_no_api_key():
+    import asyncio
+
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["url"] = str(request.url)
+        seen["auth"] = request.headers.get("authorization")
+        seen["body"] = json.loads(request.content)
+        return httpx.Response(200, json={"choices": []})
+
+    runtime = _runtime(
+        kind="openai_compatible",
+        name="Ollama",
+        base_url="http://127.0.0.1:11434/v1",
+        api_key=None,
+        planner_model="llama3",
+    )
+    transport = httpx.MockTransport(handler)
+    result = asyncio.run(probe_connection(runtime, has_key=False, transport=transport))
+    assert result["ok"] is True, result
+    assert result["model"] == "llama3"
+    assert seen["url"] == "http://127.0.0.1:11434/v1/chat/completions"
+    # A local server needs no Authorization header at all.
+    assert seen["auth"] is None
+    assert seen["body"]["model"] == "llama3"
+
+
+def test_probe_custom_remote_gateway_without_key_still_requires_one():
+    import asyncio
+
+    def handler(request: httpx.Request) -> httpx.Response:  # pragma: no cover
+        raise AssertionError("no request should be sent without a key")
+
+    runtime = _runtime(
+        kind="openai_compatible",
+        name="Remote gateway",
+        base_url="https://gateway.example.com/v1",
+        api_key=None,
+        planner_model="gw-model",
+    )
+    result = asyncio.run(
+        probe_connection(runtime, has_key=False, transport=httpx.MockTransport(handler))
+    )
+    assert result["ok"] is False
+    assert result["status_code"] is None
+    assert "API key" in result["message"]
+
+
+def test_probe_anthropic_uses_messages_api_and_redacts_key():
+    seen = {}
+
+    def ok_handler(request: httpx.Request) -> httpx.Response:
+        seen["url"] = str(request.url)
+        seen["x_api_key"] = request.headers.get("x-api-key")
+        seen["version"] = request.headers.get("anthropic-version")
+        seen["auth"] = request.headers.get("authorization")
+        seen["body"] = json.loads(request.content)
+        return httpx.Response(200, json={"content": [{"type": "text", "text": "pong"}]})
+
+    runtime = _runtime(
+        kind="openai_compatible",
+        name="Anthropic",
+        base_url="https://api.anthropic.com",
+        api_key="sk-ant-secret-key",
+        planner_model="claude-sonnet-4",
+    )
+    result = _run_probe(runtime, ok_handler)
+    assert result["ok"] is True, result
+    assert result["model"] == "claude-sonnet-4"
+    assert seen["url"] == "https://api.anthropic.com/v1/messages"
+    assert seen["x_api_key"] == "sk-ant-secret-key"
+    assert seen["version"] == "2023-06-01"
+    assert seen["auth"] is None
+    assert seen["body"]["model"] == "claude-sonnet-4"
+    assert seen["body"]["max_tokens"] > 0
+    assert seen["body"]["messages"][0]["role"] == "user"
+    assert "tools" not in seen["body"]
+    assert "Messages API" in result["message"]
+
+    def bad_key(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            401,
+            json={
+                "type": "error",
+                "error": {
+                    "type": "authentication_error",
+                    "message": "invalid x-api-key sk-ant-secret-key",
+                },
+            },
+        )
+
+    failed = _run_probe(runtime, bad_key)
+    assert failed["ok"] is False
+    assert failed["status_code"] == 401
+    assert "rejected the API key" in failed["message"]
+    assert "sk-ant-secret-key" not in failed["message"]
+    assert "[redacted]" in failed["message"]
+
+
 def test_probe_demo_and_missing_key_local_paths():
     import asyncio
 

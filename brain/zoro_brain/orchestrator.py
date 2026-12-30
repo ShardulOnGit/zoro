@@ -864,6 +864,7 @@ class Orchestrator:
                     client,
                     model=creds.criteria_model,
                     api_key=creds.api_key or "",
+                    base_url=creds.base_url or "https://api.anthropic.com",
                     workspace=self.settings.workspace,
                     timeout_seconds=min(self.settings.planner_timeout_seconds, 45.0),
                 )
@@ -1385,6 +1386,7 @@ class Orchestrator:
                     client,
                     model=creds.planner_model,
                     api_key=creds.api_key or "",
+                    base_url=creds.base_url or "https://api.anthropic.com",
                     timeout_seconds=self.settings.planner_timeout_seconds,
                     extra_tools=extra_tools,
                 )

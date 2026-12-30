@@ -3,219 +3,634 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>Zoro Setup</title>
 <style>
   :root {
     color-scheme: light dark;
-    --bg: #0f1218; --panel: #181c25; --panel-2: #1f2430; --text: #e8eaf0;
-    --muted: #9aa3b2; --line: #2b3242; --accent: #6ea8fe; --ok: #3fb950;
-    --warn: #d29922; --bad: #f85149; --focus: #ffd166;
+    --font: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+    --radius-lg: 18px;
+    --radius: 12px;
+    --radius-sm: 9px;
+    --shadow: 0 1px 2px rgba(15, 23, 42, .05), 0 14px 34px -22px rgba(15, 23, 42, .35);
+    --bg: #f3f6fc;
+    --glow-a: rgba(37, 99, 235, .10);
+    --glow-b: rgba(14, 165, 233, .09);
+    --panel: #ffffff;
+    --panel-2: #f8fafd;
+    --panel-3: #eef3fb;
+    --text: #0f172a;
+    --muted: #5b6b84;
+    --line: #dbe3ef;
+    --line-strong: #c5d1e2;
+    --accent: #2563eb;
+    --accent-hover: #1d4ed8;
+    --accent-soft: #eff6ff;
+    --on-accent: #ffffff;
+    --ok: #15803d;
+    --ok-soft: #ecfdf3;
+    --ok-line: #a7e3bd;
+    --warn: #b45309;
+    --warn-soft: #fff7e6;
+    --warn-line: #f4d08a;
+    --bad: #dc2626;
+    --bad-soft: #fef2f2;
+    --bad-line: #f5b5b5;
+    --focus: #0ea5e9;
   }
-  @media (prefers-color-scheme: light) {
+  @media (prefers-color-scheme: dark) {
     :root {
-      --bg: #f4f6fa; --panel: #ffffff; --panel-2: #eef1f6; --text: #161a22;
-      --muted: #5a6474; --line: #d7dce5; --accent: #1f5fbf; --ok: #1a7f37;
-      --warn: #9a6700; --bad: #cf222e; --focus: #b45309;
+      --shadow: 0 1px 2px rgba(0, 0, 0, .35), 0 18px 40px -24px rgba(0, 0, 0, .8);
+      --bg: #090f1d;
+      --glow-a: rgba(59, 130, 246, .18);
+      --glow-b: rgba(14, 165, 233, .12);
+      --panel: #111a2c;
+      --panel-2: #162036;
+      --panel-3: #1b2740;
+      --text: #e8eefb;
+      --muted: #93a3bd;
+      --line: #243149;
+      --line-strong: #33435f;
+      --accent: #6ea2ff;
+      --accent-hover: #8bb5ff;
+      --accent-soft: rgba(110, 162, 255, .13);
+      --on-accent: #071226;
+      --ok: #4ade80;
+      --ok-soft: rgba(74, 222, 128, .12);
+      --ok-line: rgba(74, 222, 128, .34);
+      --warn: #fbbf24;
+      --warn-soft: rgba(251, 191, 36, .12);
+      --warn-line: rgba(251, 191, 36, .34);
+      --bad: #f87171;
+      --bad-soft: rgba(248, 113, 113, .12);
+      --bad-line: rgba(248, 113, 113, .36);
+      --focus: #7dd3fc;
     }
   }
   * { box-sizing: border-box; }
-  body { margin: 0; font: 15px/1.5 "Segoe UI", system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); }
-  header { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; padding: 16px 24px; border-bottom: 1px solid var(--line); background: var(--panel); }
-  h1 { font-size: 20px; margin: 0; }
-  h2 { font-size: 17px; margin: 0 0 4px; }
-  h3 { font-size: 14px; margin: 14px 0 6px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
-  nav a { color: var(--accent); margin-left: 14px; font-weight: 600; }
-  main { max-width: 880px; margin: 0 auto; padding: 20px 24px 64px; }
-  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px; margin-bottom: 16px; }
-  .muted { color: var(--muted); font-size: 13px; }
-  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 8px 0; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
-  label.field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
-  input, select, textarea, button {
-    font: inherit; color: var(--text); background: var(--panel-2);
-    border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px;
+  [hidden] { display: none !important; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    font: 15px/1.55 var(--font);
+    color: var(--text);
+    background:
+      radial-gradient(1100px 520px at 10% -10%, var(--glow-a), transparent 60%),
+      radial-gradient(900px 480px at 100% 0%, var(--glow-b), transparent 55%),
+      var(--bg);
+    background-attachment: fixed;
+    -webkit-font-smoothing: antialiased;
   }
-  input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent); }
-  button { cursor: pointer; background: var(--panel); }
-  button.primary { background: var(--accent); border-color: var(--accent); color: #08101f; font-weight: 600; }
-  button.danger { color: var(--bad); border-color: var(--bad); }
-  button:hover:not(:disabled) { border-color: var(--accent); }
-  button:disabled { opacity: 0.55; cursor: not-allowed; }
+  a { color: var(--accent); }
+  .sr-only {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+  }
   :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
-  .item { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin: 10px 0; background: var(--panel-2); }
-  .item-head { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: baseline; }
-  .badge { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 6px; border: 1px solid currentColor; }
-  .badge.on { color: var(--ok); }
-  .badge.off { color: var(--muted); }
-  .tag { display: inline-flex; gap: 6px; align-items: center; background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 3px 6px 3px 12px; margin: 4px 6px 0 0; font-size: 13px; }
-  .tag button { padding: 0 6px; border-radius: 999px; line-height: 1.4; }
-  .note { border-left: 3px solid var(--accent); padding: 8px 12px; background: var(--panel-2); border-radius: 0 8px 8px 0; font-size: 13px; margin: 10px 0; }
-  .status { border-radius: 8px; padding: 10px 12px; margin-bottom: 14px; border: 1px solid var(--line); background: var(--panel); }
-  .status.ok { border-color: var(--ok); }
-  .status.err { border-color: var(--bad); color: var(--bad); }
-  .status[hidden] { display: none; }
-  .check { display: flex; gap: 10px; align-items: flex-start; margin: 10px 0; }
+  ::placeholder { color: var(--muted); opacity: .78; }
+
+  /* ---- top bar ---- */
+  .topbar {
+    position: sticky; top: 0; z-index: 20;
+    background: var(--panel);
+    background: color-mix(in srgb, var(--panel) 86%, transparent);
+    -webkit-backdrop-filter: blur(14px) saturate(1.25);
+    backdrop-filter: blur(14px) saturate(1.25);
+    border-bottom: 1px solid var(--line);
+  }
+  .topbar-inner {
+    max-width: 1040px; margin: 0 auto; padding: 13px 24px;
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 14px 18px; flex-wrap: wrap;
+  }
+  .brand { display: inline-flex; align-items: center; gap: 12px; color: inherit; text-decoration: none; }
+  .brand-mark { display: inline-flex; color: var(--accent); }
+  .brand-mark svg { display: block; }
+  .eyebrow {
+    display: block; margin: 0 0 2px; font-size: 10.5px; font-weight: 700;
+    letter-spacing: .16em; text-transform: uppercase; color: var(--accent); line-height: 1.2;
+  }
+  h1 { margin: 0; font-size: 19px; font-weight: 650; letter-spacing: -0.01em; line-height: 1.15; }
+  .top-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .nav {
+    display: flex; gap: 3px; padding: 4px; border-radius: 999px;
+    background: var(--panel-3); border: 1px solid var(--line);
+  }
+  .navlink {
+    padding: 6px 14px; border-radius: 999px; font-size: 13px; font-weight: 600;
+    color: var(--muted); text-decoration: none; white-space: nowrap;
+    transition: background .15s ease, color .15s ease, box-shadow .15s ease;
+  }
+  .navlink:hover { color: var(--text); }
+  .navlink[aria-current="page"] {
+    background: var(--panel); color: var(--text);
+    box-shadow: 0 1px 3px rgba(15, 23, 42, .16);
+  }
+  select, input:not([type="checkbox"]):not([type="radio"]), textarea {
+    font: inherit; color: var(--text); background: var(--panel-2);
+    border: 1px solid var(--line-strong); border-radius: 10px;
+    padding: 8px 11px; min-height: 40px; width: 100%;
+    transition: border-color .15s ease, box-shadow .15s ease, background .15s ease;
+  }
+  select:hover, input:not([type="checkbox"]):not([type="radio"]):hover, textarea:hover { border-color: var(--accent); }
+  textarea { resize: vertical; min-height: 64px; line-height: 1.45; }
+  input[type="checkbox"] { width: 17px; height: 17px; accent-color: var(--accent); flex: 0 0 auto; }
+  .lang-select { font-size: 13px; padding: 7px 8px; min-height: 38px; width: auto; border-radius: 10px; }
+
+  /* ---- layout ---- */
+  .page { max-width: 1040px; margin: 0 auto; padding: 26px 24px 64px; }
+  .hero { display: flex; align-items: center; justify-content: space-between; gap: 12px 20px; flex-wrap: wrap; }
+  .lede { margin: 0; max-width: 62ch; color: var(--muted); font-size: 14.5px; }
+  .pills { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 7px;
+    padding: 5px 11px; border-radius: 999px; border: 1px solid var(--line);
+    background: var(--panel); color: var(--muted);
+    font-size: 12.5px; font-weight: 650; white-space: nowrap;
+  }
+  .pill-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: 0 0 auto; }
+  .pill.is-online, .pill.is-ok { color: var(--ok); border-color: var(--ok-line); background: var(--ok-soft); }
+  .pill.is-offline { color: var(--bad); border-color: var(--bad-line); background: var(--bad-soft); }
+  .pill.is-warn { color: var(--warn); border-color: var(--warn-line); background: var(--warn-soft); }
+  .pill.is-checking .pill-dot { animation: pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .3; } }
+  .health-detail { margin: 9px 0 0; color: var(--muted); font-size: 12.5px; overflow-wrap: anywhere; }
+  .health-detail:empty { display: none; }
+
+  .banner {
+    display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px;
+    padding: 11px 14px; margin-top: 16px; border-radius: var(--radius);
+    border: 1px solid var(--line); background: var(--panel);
+    font-size: 13.5px; box-shadow: var(--shadow);
+  }
+  .banner[hidden] { display: none; }
+  .banner--ok { border-color: var(--ok-line); background: var(--ok-soft); color: var(--ok); }
+  .banner--err { border-color: var(--bad-line); background: var(--bad-soft); color: var(--bad); }
+  .banner--info { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
+
+  .card {
+    background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-lg);
+    padding: 22px 22px 24px; margin-top: 18px; box-shadow: var(--shadow);
+  }
+  .section-head { display: flex; gap: 13px; align-items: flex-start; margin-bottom: 16px; }
+  .section-icon {
+    flex: 0 0 auto; width: 38px; height: 38px; border-radius: 11px;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: var(--accent-soft); color: var(--accent);
+  }
+  .section-head h2 { margin: 0 0 3px; font-size: 17px; font-weight: 680; letter-spacing: -0.01em; line-height: 1.25; }
+  .section-sub { margin: 0; color: var(--muted); font-size: 13.5px; max-width: 72ch; }
+  .subhead {
+    margin: 20px 0 8px; font-size: 11.5px; font-weight: 750;
+    letter-spacing: .09em; text-transform: uppercase; color: var(--muted);
+  }
+  .section-head + .subhead { margin-top: 0; }
+  .hint { color: var(--muted); font-size: 12.5px; line-height: 1.5; margin: 6px 0 0; }
+  .muted { margin: 0; color: var(--muted); font-size: 13px; }
+
+  /* ---- buttons ---- */
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+    min-height: 38px; padding: 0 14px; border-radius: 10px;
+    border: 1px solid var(--line-strong); background: var(--panel); color: var(--text);
+    font: inherit; font-size: 13.5px; font-weight: 600; white-space: nowrap;
+    text-decoration: none; cursor: pointer;
+    transition: background .15s ease, border-color .15s ease, color .15s ease, transform .06s ease, box-shadow .15s ease;
+  }
+  .btn:hover:not(:disabled) { background: var(--panel-2); border-color: var(--accent); color: var(--accent); }
+  .btn:active:not(:disabled) { transform: translateY(1px); }
+  .btn:disabled { opacity: .55; cursor: not-allowed; transform: none; }
+  .btn-primary {
+    background: var(--accent); border-color: var(--accent); color: var(--on-accent);
+    box-shadow: 0 8px 18px -10px rgba(37, 99, 235, .8);
+  }
+  .btn-primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); color: var(--on-accent); }
+  .btn-secondary { background: var(--accent-soft); border-color: transparent; color: var(--accent); }
+  .btn-secondary:hover:not(:disabled) { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+  .btn-danger { color: var(--bad); border-color: var(--bad-line); background: transparent; }
+  .btn-danger:hover:not(:disabled) { background: var(--bad-soft); border-color: var(--bad); color: var(--bad); }
+  .btn-sm { min-height: 32px; padding: 0 11px; border-radius: 8px; font-size: 12.5px; }
+
+  /* ---- lists + items ---- */
+  .item-list > .muted {
+    padding: 12px 14px; border: 1px dashed var(--line-strong);
+    border-radius: var(--radius); background: var(--panel-2);
+  }
+  .item {
+    background: var(--panel-2); border: 1px solid var(--line);
+    border-radius: var(--radius); padding: 13px 15px;
+    transition: border-color .15s ease;
+  }
+  .item + .item { margin-top: 10px; }
+  .item:hover { border-color: var(--line-strong); }
+  .item-head { display: flex; flex-wrap: wrap; gap: 8px 12px; justify-content: space-between; align-items: flex-start; }
+  .item-title { min-width: 0; }
+  .item-title strong { font-size: 14.5px; font-weight: 680; overflow-wrap: anywhere; }
+  .item-sub { margin-top: 2px; color: var(--muted); font-size: 12.5px; overflow-wrap: anywhere; }
+  .item-meta { margin-top: 6px; color: var(--muted); font-size: 12.5px; overflow-wrap: anywhere; }
+  .item-badges { display: flex; gap: 6px; flex-wrap: wrap; }
+  .badge {
+    display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto;
+    padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line);
+    font-size: 11.5px; font-weight: 700; white-space: nowrap;
+    color: var(--muted); background: var(--panel);
+  }
+  .badge--on { color: var(--ok); background: var(--ok-soft); border-color: var(--ok-line); }
+  .badge--off { color: var(--muted); background: var(--panel); }
+  .item-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .probe { margin: 10px 0 0; padding: 8px 11px; border-radius: var(--radius-sm); font-size: 12.5px; overflow-wrap: anywhere; border: 1px solid var(--line); }
+  .probe--ok { color: var(--ok); background: var(--ok-soft); border-color: var(--ok-line); }
+  .probe--fail { color: var(--bad); background: var(--bad-soft); border-color: var(--bad-line); }
+  .routine-goal { margin: 7px 0 0; font-size: 13.5px; overflow-wrap: anywhere; }
+  .routine-error { color: var(--bad); }
+
+  /* ---- forms ---- */
+  .form-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px 14px; }
+  .form-grid .col-3 { grid-column: span 3; }
+  .form-grid .col-2 { grid-column: span 2; }
+  .form-grid .col-6 { grid-column: 1 / -1; }
+  .field { display: flex; flex-direction: column; gap: 5px; min-width: 0; font-size: 12.5px; font-weight: 650; color: var(--muted); }
+  .field .hint { font-weight: 500; margin: 0; }
+  .form-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+
+  .preset-fieldset, .days-field { border: 0; margin: 0; padding: 0; min-width: 0; }
+  .preset-fieldset { margin-bottom: 14px; }
+  .preset-fieldset legend, .days-field legend { padding: 0; margin-bottom: 6px; font-size: 12.5px; font-weight: 650; color: var(--muted); }
+  .presets { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 7px; }
+  .preset { position: relative; display: block; cursor: pointer; }
+  .preset input {
+    position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; pointer-events: none;
+  }
+  .preset span {
+    display: flex; align-items: center; justify-content: center; text-align: center;
+    min-height: 38px; padding: 6px 10px; border-radius: 10px;
+    border: 1px solid var(--line-strong); background: var(--panel-2);
+    color: var(--text); font-size: 13px; font-weight: 600; line-height: 1.25;
+    transition: background .15s ease, border-color .15s ease, color .15s ease, box-shadow .15s ease;
+  }
+  .preset:hover span { border-color: var(--accent); }
+  .preset input:checked + span {
+    background: var(--accent-soft); border-color: var(--accent); color: var(--accent);
+    box-shadow: inset 0 0 0 1px var(--accent);
+  }
+  .preset input:focus-visible + span { outline: 3px solid var(--focus); outline-offset: 2px; }
+  .days { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 5px; }
+  .day { position: relative; display: block; cursor: pointer; }
+  .day input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; pointer-events: none; }
+  .day span {
+    display: inline-flex; align-items: center; justify-content: center; min-width: 46px;
+    padding: 7px 9px; border: 1px solid var(--line-strong); border-radius: 9px;
+    background: var(--panel-2); font-size: 13px; font-weight: 600;
+    transition: background .15s ease, border-color .15s ease, color .15s ease;
+  }
+  .day:hover span { border-color: var(--accent); }
+  .day input:checked + span { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  .day input:focus-visible + span { outline: 3px solid var(--focus); outline-offset: 2px; }
+
+  /* ---- safety panels ---- */
+  .panel {
+    border: 1px solid var(--line); border-radius: var(--radius);
+    background: var(--panel-2); padding: 14px 16px 16px;
+  }
+  .panel + .panel { margin-top: 12px; }
+  .panel-title { margin: 0 0 4px; font-size: 13.5px; font-weight: 680; color: var(--text); }
+  .inline-form { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; margin-top: 10px; }
+  .inline-form input:not([type="checkbox"]) { width: auto; flex: 1 1 200px; }
+  .inline-form .field { flex: 0 0 auto; }
+  .inline-form .field input { width: 128px; }
+  .check-inline { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; font-size: 13.5px; font-weight: 600; cursor: pointer; }
+  .tags { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .tags > .muted { flex-basis: 100%; }
+  .tag {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 4px 4px 4px 12px; border: 1px solid var(--line);
+    border-radius: 999px; background: var(--panel); font-size: 13px; font-weight: 600;
+  }
+  .tag button {
+    width: 24px; height: 24px; border-radius: 50%; border: 0; background: transparent;
+    color: var(--muted); font-size: 15px; line-height: 1; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+  .tag button:hover { background: var(--bad-soft); color: var(--bad); }
+  .check {
+    display: flex; gap: 11px; align-items: flex-start;
+    padding: 11px 12px; margin-top: 8px; border: 1px solid var(--line);
+    border-radius: 10px; background: var(--panel); cursor: pointer;
+    transition: border-color .15s ease;
+  }
+  .check:hover { border-color: var(--line-strong); }
   .check input { margin-top: 3px; }
-  .check strong { display: block; }
-  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
-  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
-  @media (forced-colors: active) { .card, .item, button, input, select { border: 1px solid CanvasText; } }
+  .check-text { min-width: 0; }
+  .check strong { display: block; font-size: 13.5px; font-weight: 660; }
+  .check .hint { margin: 2px 0 0; font-weight: 400; }
+
+  .page-footer { margin-top: 28px; text-align: center; color: var(--muted); font-size: 12.5px; }
+  .page-footer p { margin: 0; }
+
+  @media (max-width: 760px) {
+    .topbar-inner { padding: 12px 16px; }
+    .page { padding: 20px 16px 48px; }
+    .card { padding: 18px 16px 20px; }
+    .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .form-grid .col-3, .form-grid .col-2 { grid-column: span 1; }
+    .form-grid .col-6 { grid-column: 1 / -1; }
+  }
+  @media (max-width: 480px) {
+    .form-grid { grid-template-columns: 1fr; }
+    .form-grid .col-3, .form-grid .col-2 { grid-column: 1 / -1; }
+    .inline-form .field input { width: 100%; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { transition: none !important; animation: none !important; }
+  }
+  @media (forced-colors: active) {
+    .card, .item, .panel, .check, .chip, .badge, .pill, .btn, input, select, textarea, .tag, .preset span, .day span, .nav, .banner { border: 1px solid CanvasText; }
+    .pill-dot { forced-color-adjust: none; }
+  }
 </style>
 </head>
 <body>
-<header>
-  <h1 data-i18n="setup.title">Zoro Setup</h1>
-  <nav aria-label="Pages">
-    <span class="muted" id="health-line">Checking brain&#8230;</span>
-    <a href="/ui/journal" data-i18n="nav.journal">Activity journal</a>
-    <label class="sr-only" for="lang-select" data-i18n="lang.label">Language</label>
-    <select id="lang-select" aria-label="Language" style="margin-left:10px">
-      <option value="en">English</option>
-      <option value="de">Deutsch</option>
-      <option value="fr">Fran&ccedil;ais</option>
-      <option value="es">Espa&ntilde;ol</option>
-    </select>
-  </nav>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="/ui" aria-label="Zoro">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 32 32" width="32" height="32" focusable="false">
+          <rect x="1" y="1" width="30" height="30" rx="9" fill="currentColor"/>
+          <path d="M10.5 10.5h11l-11 11h11" fill="none" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </span>
+      <span class="brand-text">
+        <span class="eyebrow" data-i18n="setup.eyebrow">Zoro</span>
+        <h1 data-i18n="setup.title">Zoro Setup</h1>
+      </span>
+    </a>
+    <div class="top-actions">
+      <nav class="nav" aria-label="Pages">
+        <a class="navlink" href="/ui/journal" data-i18n="nav.journal">Activity journal</a>
+        <a class="navlink" href="/ui/setup" aria-current="page" data-i18n="nav.setup">Setup</a>
+      </nav>
+      <label class="sr-only" for="lang-select" data-i18n="lang.label">Language</label>
+      <select id="lang-select" class="lang-select" aria-label="Language">
+        <option value="en">English</option>
+        <option value="de">Deutsch</option>
+        <option value="fr">Fran&ccedil;ais</option>
+        <option value="es">Espa&ntilde;ol</option>
+      </select>
+    </div>
+  </div>
 </header>
-<main>
-  <div id="status" class="status" role="status" aria-live="polite" hidden></div>
 
-  <div id="error" class="status err" role="alert" hidden></div>
+<main class="page">
+  <section class="hero">
+    <p class="lede" data-i18n="setup.subtitle">Connect a model provider, set the limits Zoro must respect, and schedule recurring work.</p>
+    <div class="pills">
+      <span class="pill is-checking" id="health-pill"><span class="pill-dot" aria-hidden="true"></span><span id="health-text" data-i18n="setup.health.checking">Checking brain&hellip;</span></span>
+      <span class="pill is-warn" id="planner-pill" hidden><span class="pill-dot" aria-hidden="true"></span><span id="planner-text" data-i18n="setup.health.plannerMissing">Add a provider to run tasks</span></span>
+    </div>
+  </section>
+  <p class="health-detail" id="health-detail"></p>
+
+  <div id="status" class="banner banner--info" role="status" aria-live="polite" hidden></div>
+  <div id="error" class="banner banner--err" role="alert" hidden></div>
 
   <section class="card" aria-labelledby="conn-title">
-    <h2 id="conn-title" data-i18n="setup.conn.title">Model connection</h2>
-    <p class="muted" data-i18n="setup.conn.hint">Bring your own key. Keys are encrypted with Windows DPAPI for your user account and are never shown again after saving.</p>
-    <div id="connections" aria-live="polite"></div>
-
-    <h3 data-i18n="setup.conn.add">Add a connection</h3>
-    <form id="conn-form" autocomplete="off">
-      <div class="grid">
-        <label class="field" for="conn-kind"><span data-i18n="setup.conn.type">Type</span>
-          <select id="conn-kind" name="kind">
-            <option value="openai">OpenAI (API key)</option>
-            <option value="openai_compatible">OpenAI-compatible URL</option>
-            <option value="demo">Demo brain (no key, simulated desktop)</option>
-          </select>
-        </label>
-        <label class="field" for="conn-name"><span data-i18n="setup.conn.name">Display name</span>
-          <input id="conn-name" name="name" required maxlength="64" placeholder="My OpenAI key">
-        </label>
+    <div class="section-head">
+      <span class="section-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1.2 1.2"></path><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1.2-1.2"></path></svg>
+      </span>
+      <div>
+        <h2 id="conn-title" data-i18n="setup.conn.title">Model connection</h2>
+        <p class="section-sub" data-i18n="setup.conn.hint">Bring your own key. Keys are encrypted with Windows DPAPI for your user account and are never shown again after saving.</p>
       </div>
+    </div>
 
-      <div id="compat-fields" hidden>
-        <label class="field" for="conn-base">Base URL
-          <input id="conn-base" name="base_url" type="url" maxlength="2048" placeholder="http://127.0.0.1:11434/v1" spellcheck="false">
-        </label>
-        <p class="note">The endpoint must implement the OpenAI Responses API with the <code>computer</code> tool. Plain <code>http://</code> is only accepted for localhost / 127.0.0.1 / ::1.</p>
-      </div>
+    <h3 class="subhead" data-i18n="setup.conn.saved.title">Saved connections</h3>
+    <div id="connections" class="item-list"></div>
 
-      <div id="key-field">
-        <label class="field" for="conn-key">API key
-          <input id="conn-key" name="api_key" type="password" maxlength="4096" placeholder="sk-..." spellcheck="false" autocomplete="new-password">
-        </label>
-      </div>
-
-      <div id="model-fields">
-        <div class="grid">
-          <label class="field" for="conn-planner">Planner model
-            <input id="conn-planner" maxlength="100" placeholder="gpt-6.1-terra" spellcheck="false">
-          </label>
-          <label class="field" for="conn-criteria">Criteria model (optional)
-            <input id="conn-criteria" maxlength="100" placeholder="same as planner if empty" spellcheck="false">
-          </label>
-          <label class="field" for="conn-stt">Speech-to-text model (optional)
-            <input id="conn-stt" maxlength="100" placeholder="gpt-4o-transcribe" spellcheck="false">
-          </label>
+    <h3 class="subhead" data-i18n="setup.conn.add">Add a connection</h3>
+    <form id="conn-form" autocomplete="off" novalidate>
+      <fieldset class="preset-fieldset">
+        <legend data-i18n="setup.conn.preset.title">Provider</legend>
+        <div class="presets">
+          <label class="preset"><input type="radio" name="preset" value="openai" checked><span data-i18n="setup.preset.openai">OpenAI</span></label>
+          <label class="preset"><input type="radio" name="preset" value="gemini"><span data-i18n="setup.preset.gemini">Google Gemini</span></label>
+          <label class="preset"><input type="radio" name="preset" value="anthropic"><span data-i18n="setup.preset.anthropic">Anthropic Claude</span></label>
+          <label class="preset"><input type="radio" name="preset" value="openrouter"><span data-i18n="setup.preset.openrouter">OpenRouter</span></label>
+          <label class="preset"><input type="radio" name="preset" value="ollama"><span data-i18n="setup.preset.ollama">Ollama (local)</span></label>
+          <label class="preset"><input type="radio" name="preset" value="custom"><span data-i18n="setup.preset.custom">Custom endpoint</span></label>
+          <label class="preset"><input type="radio" name="preset" value="demo"><span data-i18n="setup.preset.demo">Demo brain</span></label>
         </div>
-      </div>
+        <p class="hint" id="conn-hint"></p>
+      </fieldset>
 
-      <div class="row">
-        <button type="submit" class="primary" id="conn-save" data-i18n="setup.conn.save">Save connection</button>
-        <span class="muted" id="conn-hint"></span>
+      <div class="form-grid">
+        <label class="field col-3" for="conn-name"><span data-i18n="setup.conn.name">Display name</span>
+          <input id="conn-name" name="name" maxlength="64" placeholder="OpenAI" autocomplete="off">
+        </label>
+        <label class="field col-3" for="conn-base" id="conn-base-field"><span data-i18n="setup.conn.base">Base URL</span>
+          <input id="conn-base" name="base_url" type="url" maxlength="2048" placeholder="https://api.example.com/v1" spellcheck="false" autocomplete="off">
+        </label>
+        <label class="field col-6" for="conn-key" id="conn-key-field"><span id="conn-key-label">API key</span>
+          <input id="conn-key" name="api_key" type="password" maxlength="4096" placeholder="Paste your key" spellcheck="false" autocomplete="new-password">
+          <span class="hint" id="conn-key-hint"></span>
+        </label>
+        <label class="field col-2" for="conn-planner" id="conn-planner-field"><span data-i18n="setup.conn.planner">Planner model</span>
+          <input id="conn-planner" maxlength="100" placeholder="gpt-6.1-terra" spellcheck="false" autocomplete="off">
+        </label>
+        <label class="field col-2" for="conn-criteria" id="conn-criteria-field"><span data-i18n="setup.conn.criteria">Criteria model (optional)</span>
+          <input id="conn-criteria" maxlength="100" placeholder="Same as planner" data-i18n-placeholder="setup.conn.criteria.placeholder" spellcheck="false" autocomplete="off">
+        </label>
+        <label class="field col-2" for="conn-stt" id="conn-stt-field"><span data-i18n="setup.conn.stt">Speech-to-text model (optional)</span>
+          <input id="conn-stt" maxlength="100" placeholder="gpt-4o-transcribe" spellcheck="false" autocomplete="off">
+        </label>
+      </div>
+      <div class="form-actions">
+        <button type="submit" class="btn btn-primary" id="conn-save"><span id="conn-save-label" data-i18n="setup.conn.save">Save connection</span></button>
       </div>
     </form>
   </section>
 
   <section class="card" aria-labelledby="safety-title">
-    <h2 id="safety-title" data-i18n="setup.safety.title">Safety &amp; privacy</h2>
+    <div class="section-head">
+      <span class="section-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M12 3l7 3v5c0 4.5-2.9 8-7 10-4.1-2-7-5.5-7-10V6l7-3z"></path><path d="m9 12 2 2 4-4"></path></svg>
+      </span>
+      <div>
+        <h2 id="safety-title" data-i18n="setup.safety.title">Safety &amp; privacy</h2>
+        <p class="section-sub" data-i18n="setup.safety.subtitle">Zoro stops at the limits you set here. No approval can override the blocklist.</p>
+      </div>
+    </div>
 
-    <h3 data-i18n="setup.safety.blocklist">App blocklist</h3>
-    <p class="muted" data-i18n="setup.safety.blocklist.hint">Zoro never sends input while one of these apps is in the foreground or when a planned action mentions them. No approval can override the blocklist.</p>
-    <form id="block-form" class="row">
-      <label class="sr-only" for="block-input">App or process name</label>
-      <input id="block-input" maxlength="80" placeholder="banking.exe" spellcheck="false">
-      <button type="submit">Add app</button>
-    </form>
-    <div id="blocked-list" aria-live="polite"></div>
+    <div class="panel">
+      <h3 class="panel-title" data-i18n="setup.safety.blocklist">App blocklist</h3>
+      <p class="hint" data-i18n="setup.safety.blocklist.hint">Zoro never sends input while one of these apps is in the foreground or when a planned action mentions them. No approval can override the blocklist.</p>
+      <form id="block-form" class="inline-form" autocomplete="off">
+        <label class="sr-only" for="block-input" data-i18n="setup.safety.blocklist">App blocklist</label>
+        <input id="block-input" maxlength="80" placeholder="e.g. banking.exe" data-i18n-placeholder="setup.safety.blocklist.placeholder" spellcheck="false">
+        <button type="submit" class="btn" id="block-add"><span data-i18n="setup.safety.blocklist.add">Add app</span></button>
+      </form>
+      <div id="blocked-list" class="tags"></div>
+    </div>
 
-    <h3 data-i18n="setup.safety.dnd">Do Not Disturb</h3>
-    <form id="dnd-form" class="row">
-      <label class="row" style="margin:0"><input type="checkbox" id="dnd-enabled"> Enabled</label>
-      <label class="field" for="dnd-start">From <input type="time" id="dnd-start" required></label>
-      <label class="field" for="dnd-end">To <input type="time" id="dnd-end" required></label>
-      <button type="submit">Save quiet hours</button>
-      <span class="muted" id="dnd-state"></span>
-    </form>
+    <div class="panel">
+      <h3 class="panel-title" data-i18n="setup.safety.dnd">Do Not Disturb</h3>
+      <form id="dnd-form" class="inline-form">
+        <label class="check-inline"><input type="checkbox" id="dnd-enabled"><span data-i18n="setup.safety.dnd.enabled">Quiet hours enabled</span></label>
+        <label class="field" for="dnd-start"><span data-i18n="setup.safety.dnd.from">From</span><input type="time" id="dnd-start"></label>
+        <label class="field" for="dnd-end"><span data-i18n="setup.safety.dnd.to">To</span><input type="time" id="dnd-end"></label>
+        <button type="submit" class="btn" id="dnd-save"><span data-i18n="setup.safety.dnd.save">Save quiet hours</span></button>
+      </form>
+      <p class="hint" id="dnd-state"></p>
+    </div>
 
-    <h3 data-i18n="setup.safety.tasks">Task safety</h3>
-    <label class="check">
-      <input type="checkbox" id="p-watch">
-      <span><strong data-i18n="setup.safety.watch">Watch mode</strong><span class="muted">Preview every step in plain English and approve it before Zoro acts, even for safe actions.</span></span>
-    </label>
-    <label class="check">
-      <input type="checkbox" id="p-takeover">
-      <span><strong>Hand control back on input</strong><span class="muted">If you move the mouse or type while Zoro is working, it stops immediately.</span></span>
-    </label>
-    <label class="check">
-      <input type="checkbox" id="p-backups">
-      <span><strong>Undo backups</strong><span class="muted">Snapshot the workspace before the first action so a finished task can be undone.</span></span>
-    </label>
+    <div class="panel">
+      <h3 class="panel-title" data-i18n="setup.safety.tasks">Task safety</h3>
+      <label class="check">
+        <input type="checkbox" id="p-watch">
+        <span class="check-text"><strong data-i18n="setup.safety.watch">Watch mode</strong><span class="hint" data-i18n="setup.safety.watch.desc">Preview every step in plain English and approve it before Zoro acts, even for safe actions.</span></span>
+      </label>
+      <label class="check">
+        <input type="checkbox" id="p-takeover">
+        <span class="check-text"><strong data-i18n="setup.safety.takeover">Take control back on input</strong><span class="hint" data-i18n="setup.safety.takeover.desc">If you move the mouse or type while Zoro is working, it stops immediately.</span></span>
+      </label>
+      <label class="check">
+        <input type="checkbox" id="p-backups">
+        <span class="check-text"><strong data-i18n="setup.safety.backups">Undo backups</strong><span class="hint" data-i18n="setup.safety.backups.desc">Snapshot the workspace before the first action so a finished task can be undone.</span></span>
+      </label>
+    </div>
   </section>
 
   <section class="card" aria-labelledby="routines-title">
-    <h2 id="routines-title" data-i18n="setup.routines.title">Scheduled routines</h2>
-    <p class="muted">Create and edit routines through the API (<code>/v1/routines</code>) or the launcher; run one now from here.</p>
-    <div id="routines"></div>
+    <div class="section-head">
+      <span class="section-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg>
+      </span>
+      <div>
+        <h2 id="routines-title" data-i18n="setup.routines.title">Scheduled routines</h2>
+        <p class="section-sub" data-i18n="setup.routines.subtitle">Run a goal on a schedule &mdash; once, every few minutes, daily, or on chosen weekdays.</p>
+      </div>
+    </div>
+
+    <div id="routines" class="item-list"></div>
+
+    <h3 class="subhead" data-i18n="setup.routines.new">New routine</h3>
+    <form id="routine-form" autocomplete="off" novalidate>
+      <div class="form-grid">
+        <label class="field col-3" for="routine-name"><span data-i18n="setup.routines.name">Name</span>
+          <input id="routine-name" maxlength="80" placeholder="e.g. Morning tidy" data-i18n-placeholder="setup.routines.name.placeholder" autocomplete="off">
+        </label>
+        <label class="field col-3" for="routine-kind"><span data-i18n="setup.routines.schedule">Schedule</span>
+          <select id="routine-kind">
+            <option value="once" data-i18n="setup.routines.kind.once">Once</option>
+            <option value="interval" data-i18n="setup.routines.kind.interval">Every N minutes</option>
+            <option value="daily" data-i18n="setup.routines.kind.daily" selected>Daily</option>
+            <option value="weekly" data-i18n="setup.routines.kind.weekly">Weekly</option>
+          </select>
+        </label>
+        <label class="field col-6" for="routine-goal"><span data-i18n="setup.routines.goal">Goal</span>
+          <textarea id="routine-goal" rows="2" maxlength="2000" placeholder="What should Zoro do each time?" data-i18n-placeholder="setup.routines.goal.placeholder"></textarea>
+        </label>
+        <label class="field col-3" for="routine-at" id="routine-once-field" hidden><span data-i18n="setup.routines.at">Date &amp; time</span>
+          <input type="datetime-local" id="routine-at">
+        </label>
+        <label class="field col-3" for="routine-minutes" id="routine-interval-field" hidden><span data-i18n="setup.routines.minutes">Interval (minutes)</span>
+          <input type="number" id="routine-minutes" min="1" max="10080" step="1" value="60" inputmode="numeric">
+        </label>
+        <label class="field col-3" for="routine-time" id="routine-time-field"><span data-i18n="setup.routines.time">Time (24h)</span>
+          <input type="time" id="routine-time" value="09:00">
+        </label>
+        <fieldset class="days-field col-6" id="routine-days-field" hidden>
+          <legend data-i18n="setup.routines.days">Days</legend>
+          <div class="days">
+            <label class="day"><input type="checkbox" value="0"><span data-i18n="weekday.mon">Mon</span></label>
+            <label class="day"><input type="checkbox" value="1"><span data-i18n="weekday.tue">Tue</span></label>
+            <label class="day"><input type="checkbox" value="2"><span data-i18n="weekday.wed">Wed</span></label>
+            <label class="day"><input type="checkbox" value="3"><span data-i18n="weekday.thu">Thu</span></label>
+            <label class="day"><input type="checkbox" value="4"><span data-i18n="weekday.fri">Fri</span></label>
+            <label class="day"><input type="checkbox" value="5"><span data-i18n="weekday.sat">Sat</span></label>
+            <label class="day"><input type="checkbox" value="6"><span data-i18n="weekday.sun">Sun</span></label>
+          </div>
+        </fieldset>
+      </div>
+      <div class="form-actions">
+        <button type="submit" class="btn btn-primary" id="routine-save"><span id="routine-save-label" data-i18n="setup.routines.save">Add routine</span></button>
+      </div>
+    </form>
   </section>
+
+  <footer class="page-footer">
+    <p data-i18n="setup.footer">Keys stay encrypted on this PC and are sent only to the provider you choose.</p>
+  </footer>
 </main>
+
 <script>
 // ---- i18n: language from ?lang= > saved preference > browser language ----
 window.ZORO_I18N = /*ZORO_I18N*/ || {};
 (function () {
   "use strict";
-  var supported = Object.keys(window.ZORO_I18N);
+  var I18N = window.ZORO_I18N || {};
+  var supported = Object.keys(I18N);
   function pick(code) {
-    var base = (code || "").toLowerCase().split("-")[0];
+    var base = String(code || "").toLowerCase().split("-")[0];
     return supported.indexOf(base) !== -1 ? base : null;
   }
-  function currentLang() {
-    var params = new URLSearchParams(window.location.search);
-    return (
-      pick(params.get("lang")) ||
-      pick(localStorage.getItem("zoro_lang")) ||
-      pick(navigator.language) ||
-      "en"
-    );
+  function stored() {
+    try { return localStorage.getItem("zoro_lang"); } catch (e) { return null; }
   }
+  var current =
+    pick(new URLSearchParams(window.location.search).get("lang")) ||
+    pick(stored()) ||
+    pick(navigator.language) ||
+    "en";
+
+  // Translate a key, filling {placeholders} from vars.
+  window.zoroT = function (key, vars) {
+    var table = I18N[current] || I18N.en || {};
+    var text = table[key];
+    if (text === undefined) text = (I18N.en || {})[key];
+    if (text === undefined) text = key;
+    if (vars) {
+      text = text.replace(/\{(\w+)\}/g, function (match, name) {
+        return vars[name] !== undefined && vars[name] !== null ? String(vars[name]) : match;
+      });
+    }
+    return text;
+  };
+  var listeners = [];
+  window.zoroOnLang = function (fn) { listeners.push(fn); };
+
   function applyLang(lang) {
+    current = lang;
     document.documentElement.lang = lang;
-    var table = window.ZORO_I18N[lang] || window.ZORO_I18N.en || {};
     var nodes = document.querySelectorAll("[data-i18n]");
     for (var i = 0; i < nodes.length; i++) {
-      var key = nodes[i].getAttribute("data-i18n");
-      if (table[key] !== undefined) nodes[i].textContent = table[key];
+      nodes[i].textContent = window.zoroT(nodes[i].getAttribute("data-i18n"));
+    }
+    var places = document.querySelectorAll("[data-i18n-placeholder]");
+    for (var j = 0; j < places.length; j++) {
+      places[j].setAttribute("placeholder", window.zoroT(places[j].getAttribute("data-i18n-placeholder")));
+    }
+    var labels = document.querySelectorAll("[data-i18n-aria-label]");
+    for (var k = 0; k < labels.length; k++) {
+      labels[k].setAttribute("aria-label", window.zoroT(labels[k].getAttribute("data-i18n-aria-label")));
     }
     var select = document.getElementById("lang-select");
     if (select) select.value = lang;
     try { localStorage.setItem("zoro_lang", lang); } catch (e) { /* private mode */ }
+    listeners.forEach(function (fn) { try { fn(lang); } catch (e) { /* keep switching */ } });
   }
-  applyLang(currentLang());
+  window.zoroApplyLang = applyLang;
+  applyLang(current);
   var select = document.getElementById("lang-select");
   if (select) select.addEventListener("change", function () { applyLang(this.value); });
 })();
 
 (function () {
   "use strict";
+  var t = window.zoroT;
+
+  // Token handling: read ?token=, keep it in sessionStorage only, strip it from the URL.
   var params = new URLSearchParams(window.location.search);
   var token = params.get("token") || sessionStorage.getItem("zoro_token") || "";
   if (token) {
@@ -224,13 +639,95 @@ window.ZORO_I18N = /*ZORO_I18N*/ || {};
     var clean = window.location.pathname + (params.toString() ? "?" + params.toString() : "");
     window.history.replaceState(null, "", clean);
   }
+
   var statusEl = document.getElementById("status");
   var errorEl = document.getElementById("error");
+  var healthPillEl = document.getElementById("health-pill");
+  var healthTextEl = document.getElementById("health-text");
+  var plannerPillEl = document.getElementById("planner-pill");
+  var plannerTextEl = document.getElementById("planner-text");
+  var healthDetailEl = document.getElementById("health-detail");
   var connectionsEl = document.getElementById("connections");
   var blockedListEl = document.getElementById("blocked-list");
   var routinesEl = document.getElementById("routines");
+  var dndStateEl = document.getElementById("dnd-state");
 
-  var state = { policies: null, routines: [], connections: [] };
+  var connForm = document.getElementById("conn-form");
+  var connNameEl = document.getElementById("conn-name");
+  var connBaseEl = document.getElementById("conn-base");
+  var connKeyEl = document.getElementById("conn-key");
+  var connPlannerEl = document.getElementById("conn-planner");
+  var connCriteriaEl = document.getElementById("conn-criteria");
+  var connSttEl = document.getElementById("conn-stt");
+  var connBaseField = document.getElementById("conn-base-field");
+  var connKeyField = document.getElementById("conn-key-field");
+  var connPlannerField = document.getElementById("conn-planner-field");
+  var connCriteriaField = document.getElementById("conn-criteria-field");
+  var connSttField = document.getElementById("conn-stt-field");
+  var connKeyLabel = document.getElementById("conn-key-label");
+  var connKeyHintEl = document.getElementById("conn-key-hint");
+  var connHintEl = document.getElementById("conn-hint");
+  var connSaveBtn = document.getElementById("conn-save");
+  var connSaveLabel = document.getElementById("conn-save-label");
+
+  var blockInput = document.getElementById("block-input");
+  var dndEnabledEl = document.getElementById("dnd-enabled");
+  var dndStartEl = document.getElementById("dnd-start");
+  var dndEndEl = document.getElementById("dnd-end");
+  var pWatchEl = document.getElementById("p-watch");
+  var pTakeoverEl = document.getElementById("p-takeover");
+  var pBackupsEl = document.getElementById("p-backups");
+
+  var routineForm = document.getElementById("routine-form");
+  var routineNameEl = document.getElementById("routine-name");
+  var routineGoalEl = document.getElementById("routine-goal");
+  var routineKindEl = document.getElementById("routine-kind");
+  var routineAtEl = document.getElementById("routine-at");
+  var routineMinutesEl = document.getElementById("routine-minutes");
+  var routineTimeEl = document.getElementById("routine-time");
+  var routineOnceField = document.getElementById("routine-once-field");
+  var routineIntervalField = document.getElementById("routine-interval-field");
+  var routineTimeField = document.getElementById("routine-time-field");
+  var routineDaysField = document.getElementById("routine-days-field");
+  var routineSaveBtn = document.getElementById("routine-save");
+  var routineSaveLabel = document.getElementById("routine-save-label");
+
+  // Provider presets. All of them map onto the three backend connection kinds;
+  // base URL + model name decide which API surface the brain uses.
+  var PRESETS = {
+    openai: { kind: "openai", base: "", planner: "gpt-6.1-terra", keyMode: "required" },
+    gemini: { kind: "openai_compatible", base: "https://generativelanguage.googleapis.com/v1beta/openai", planner: "gemini-2.5-flash", keyMode: "required" },
+    anthropic: { kind: "openai_compatible", base: "https://api.anthropic.com", planner: "claude-sonnet-4", keyMode: "required" },
+    openrouter: { kind: "openai_compatible", base: "https://openrouter.ai/api/v1", planner: "openai/gpt-4o", keyMode: "required" },
+    ollama: { kind: "openai_compatible", base: "http://127.0.0.1:11434/v1", planner: "llama3", keyMode: "optional" },
+    custom: { kind: "openai_compatible", base: "", planner: "", keyMode: "auto" },
+    demo: { kind: "demo", base: "", planner: "", keyMode: "none" }
+  };
+  var WEEKDAYS = ["weekday.mon", "weekday.tue", "weekday.wed", "weekday.thu", "weekday.fri", "weekday.sat", "weekday.sun"];
+
+  var state = {
+    checking: true,
+    health: null,
+    connections: [],
+    connectionsError: "",
+    connLoaded: false,
+    probes: {},
+    testing: {},
+    activating: {},
+    deleting: {},
+    policies: null,
+    policiesError: "",
+    routines: [],
+    routinesError: "",
+    running: {},
+    toggling: {},
+    deletingRoutines: {},
+    status: null,
+    error: null,
+    firstLoad: true
+  };
+  var connSaving = false;
+  var routineSaving = false;
 
   function api(path, options) {
     var opts = options || {};
@@ -244,119 +741,338 @@ window.ZORO_I18N = /*ZORO_I18N*/ || {};
       cache: "no-store"
     }).then(function (res) {
       return res.json().catch(function () { return {}; }).then(function (body) {
-        if (!res.ok) {
-          throw new Error((body && body.message) || ("Request failed (" + res.status + ")"));
-        }
+        if (!res.ok) throw new Error(apiError(body, res.status));
         return body;
       });
     });
   }
+
+  function apiError(body, status) {
+    if (body && typeof body.message === "string" && body.message) return body.message;
+    if (body && typeof body.detail === "string" && body.detail) return body.detail;
+    if (body && Array.isArray(body.detail) && body.detail.length) {
+      var first = body.detail[0] || {};
+      var loc = Array.isArray(first.loc) ? first.loc[first.loc.length - 1] : "";
+      return (loc ? loc + ": " : "") + (first.msg || "invalid request");
+    }
+    return "Request failed (" + status + ")";
+  }
+
   function el(tag, className, text) {
     var node = document.createElement(tag);
     if (className) node.className = className;
     if (text !== undefined && text !== null) node.textContent = String(text);
     return node;
   }
-  function say(message, ok) {
+
+  function formatTime(iso) {
+    if (!iso) return "";
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return String(iso);
+    try {
+      return d.toLocaleString(document.documentElement.lang || undefined, {
+        dateStyle: "medium", timeStyle: "short"
+      });
+    } catch (e) {
+      return d.toLocaleString();
+    }
+  }
+
+  // ---- banners -------------------------------------------------------------
+  function sayKey(key, vars, tone) {
+    state.status = { key: key, vars: vars || null, tone: tone || "ok" };
+    renderStatus();
+  }
+  function sayText(text, tone) {
+    state.status = { text: text, tone: tone || "info" };
+    renderStatus();
+  }
+  function renderStatus() {
+    var s = state.status;
+    if (!s) { statusEl.hidden = true; statusEl.textContent = ""; statusEl.className = "banner banner--info"; return; }
     statusEl.hidden = false;
-    statusEl.className = "status " + (ok === false ? "err" : "ok");
-    statusEl.textContent = message;
+    statusEl.className = "banner banner--" + (s.tone || "info");
+    statusEl.textContent = s.key ? t(s.key, s.vars) : s.text;
   }
-  function showError(message) {
-    if (!message) { errorEl.hidden = true; errorEl.textContent = ""; return; }
+  function showErrorKey(key) {
+    state.error = { key: key };
+    renderError();
+  }
+  function showErrorText(text) {
+    state.error = { text: text };
+    renderError();
+  }
+  function clearError() {
+    state.error = null;
+    renderError();
+  }
+  function renderError() {
+    var e = state.error;
+    if (!e) { errorEl.hidden = true; errorEl.textContent = ""; return; }
     errorEl.hidden = false;
-    errorEl.textContent = message;
-  }
-  function describeSchedule(schedule) {
-    if (!schedule) return "";
-    if (schedule.kind === "once") return "once at " + schedule.at;
-    if (schedule.kind === "interval") return "every " + schedule.minutes + " minute(s)";
-    if (schedule.kind === "daily") return "daily at " + schedule.time;
-    if (schedule.kind === "weekly") return "weekly on days " + (schedule.days || []).join(",") + " at " + schedule.time;
-    return JSON.stringify(schedule);
+    errorEl.textContent = e.key ? t(e.key) : e.text;
   }
 
-  function renderHealth(health) {
-    var line = document.getElementById("health-line");
-    if (!health) { line.textContent = "Brain offline"; return; }
-    var conn = health.active_connection
-      ? (health.active_connection + " (" + (health.connection_kind || "?") + ")")
-      : ("environment: " + (health.connection_kind || "none"));
-    line.textContent = "v" + health.version + " \u00b7 model " + (health.model || "not set") + " \u00b7 " + conn;
+  // ---- health --------------------------------------------------------------
+  function findConnection(id) {
+    for (var i = 0; i < state.connections.length; i++) {
+      if (state.connections[i].id === id) return state.connections[i];
+    }
+    return null;
   }
 
+  function renderHealth() {
+    if (state.checking) {
+      healthPillEl.className = "pill is-checking";
+      healthTextEl.textContent = t("setup.health.checking");
+      healthDetailEl.textContent = "";
+      plannerPillEl.hidden = true;
+      return;
+    }
+    var h = state.health;
+    if (!h) {
+      healthPillEl.className = "pill is-offline";
+      healthTextEl.textContent = t("setup.health.offline");
+      healthDetailEl.textContent = "";
+      plannerPillEl.hidden = true;
+      return;
+    }
+    healthPillEl.className = "pill is-online";
+    healthTextEl.textContent = t("setup.health.online");
+    var ready = !!(h.planner_available && h.planner_available.openai);
+    var detailVars = { version: h.version || "?", model: h.model || "\u2014" };
+    if (h.active_connection) {
+      var conn = findConnection(h.active_connection);
+      var name = conn ? conn.name : h.active_connection;
+      var kind = h.connection_kind || (conn && conn.kind) || "";
+      detailVars.connection = kind === "demo"
+        ? t("setup.health.connection.demo")
+        : t("setup.health.connection.active", { name: name, kind: kind });
+    } else if (ready) {
+      detailVars.connection = t("setup.health.connection.env", { kind: "env" });
+    } else {
+      detailVars.connection = t("setup.health.connection.none");
+    }
+    healthDetailEl.textContent = t("setup.health.detail", detailVars);
+    plannerPillEl.hidden = false;
+    plannerPillEl.className = "pill " + (ready ? "is-ok" : "is-warn");
+    plannerTextEl.textContent = ready ? t("setup.health.plannerReady") : t("setup.health.plannerMissing");
+  }
+
+  // ---- connections ---------------------------------------------------------
   function renderConnections() {
     connectionsEl.textContent = "";
+    if (state.connectionsError) {
+      connectionsEl.appendChild(el("p", "muted", state.connectionsError));
+      return;
+    }
+    if (!state.connLoaded) return;
     var list = state.connections || [];
     if (!list.length) {
-      connectionsEl.appendChild(el("p", "muted", "No connections yet. Add one below, or use the environment variable OPENAI_API_KEY."));
+      connectionsEl.appendChild(el("p", "muted", t("setup.conn.none")));
       return;
     }
     list.forEach(function (conn) {
       var item = el("div", "item");
       var head = el("div", "item-head");
-      var left = el("div");
-      left.appendChild(el("strong", "", conn.name));
-      left.appendChild(el("span", "muted", "  " + conn.kind + (conn.base_url ? " \u00b7 " + conn.base_url : "")));
-      head.appendChild(left);
-      head.appendChild(el("span", "badge " + (conn.active ? "on" : "off"), conn.active ? "active" : "inactive"));
+      var title = el("div", "item-title");
+      title.appendChild(el("strong", "", conn.name));
+      var subParts = [conn.kind];
+      if (conn.base_url) subParts.push(conn.base_url);
+      title.appendChild(el("div", "item-sub", subParts.join(" \u00b7 ")));
+      head.appendChild(title);
+      var badges = el("div", "item-badges");
+      badges.appendChild(el("span", "badge " + (conn.active ? "badge--on" : "badge--off"), conn.active ? t("setup.conn.active") : t("setup.conn.inactive")));
+      head.appendChild(badges);
       item.appendChild(head);
 
       var models = conn.models || {};
       var bits = [];
-      if (models.planner) bits.push("planner: " + models.planner);
-      if (models.criteria) bits.push("criteria: " + models.criteria);
-      if (models.stt) bits.push("stt: " + models.stt);
-      if (conn.has_key) bits.push("key " + (conn.key_hint || "saved"));
-      if (bits.length) item.appendChild(el("div", "muted", bits.join(" \u00b7 ")));
+      if (models.planner) bits.push(t("setup.conn.model.planner", { model: models.planner }));
+      if (models.criteria) bits.push(t("setup.conn.model.criteria", { model: models.criteria }));
+      if (models.stt) bits.push(t("setup.conn.model.stt", { model: models.stt }));
+      if (conn.has_key) bits.push(t("setup.conn.keySaved", { hint: conn.key_hint || "\u2026" }));
+      if (bits.length) item.appendChild(el("div", "item-meta", bits.join(" \u00b7 ")));
 
-      var actions = el("div", "row");
+      var actions = el("div", "item-actions");
       if (!conn.active) {
-        var useBtn = el("button", "primary", "Use this connection");
+        var useBtn = el("button", "btn btn-sm btn-primary", t("setup.conn.use"));
         useBtn.type = "button";
-        useBtn.addEventListener("click", function () {
-          useBtn.disabled = true;
-          api("/v1/connections/" + encodeURIComponent(conn.id) + "/activate", { method: "POST" })
-            .then(function () { say("Active connection: " + conn.name); return reload(); })
-            .catch(function (err) { showError(err.message); useBtn.disabled = false; });
-        });
+        useBtn.disabled = !!state.activating[conn.id];
+        useBtn.setAttribute("aria-label", t("setup.conn.use.aria", { name: conn.name }));
+        useBtn.addEventListener("click", function () { activateConn(conn); });
         actions.appendChild(useBtn);
       }
       if (conn.kind !== "demo") {
-        var testBtn = el("button", "", "Test");
+        var testing = !!state.testing[conn.id];
+        var testBtn = el("button", "btn btn-sm", testing ? t("setup.conn.testing") : t("setup.conn.test"));
         testBtn.type = "button";
-        testBtn.addEventListener("click", function () {
-          testBtn.disabled = true;
-          testBtn.textContent = "Testing\u2026";
-          api("/v1/connections/" + encodeURIComponent(conn.id) + "/probe", { method: "POST" })
-            .then(function (res) {
-              say((res.ok ? "Connection works" : "Connection test failed") + ": " + res.message + (res.latency_ms ? " (" + res.latency_ms + " ms)" : ""), res.ok);
-              testBtn.disabled = false; testBtn.textContent = "Test";
-            })
-            .catch(function (err) { showError(err.message); testBtn.disabled = false; testBtn.textContent = "Test"; });
-        });
+        testBtn.disabled = testing;
+        testBtn.setAttribute("aria-label", t("setup.conn.test") + ": " + conn.name);
+        testBtn.addEventListener("click", function () { testConn(conn); });
         actions.appendChild(testBtn);
       }
-      var delBtn = el("button", "danger", "Delete");
+      var delBtn = el("button", "btn btn-sm btn-danger", t("setup.conn.delete"));
       delBtn.type = "button";
-      delBtn.addEventListener("click", function () {
-        if (!window.confirm("Delete connection \u201c" + conn.name + "\u201d and its saved key?")) return;
-        delBtn.disabled = true;
-        api("/v1/connections/" + encodeURIComponent(conn.id), { method: "DELETE" })
-          .then(function () { say("Deleted connection " + conn.name); return reload(); })
-          .catch(function (err) { showError(err.message); delBtn.disabled = false; });
-      });
+      delBtn.disabled = !!state.deleting[conn.id];
+      delBtn.addEventListener("click", function () { deleteConn(conn); });
       actions.appendChild(delBtn);
       item.appendChild(actions);
+
+      var probe = state.probes[conn.id];
+      if (probe) {
+        var msg = probe.message + (probe.latency_ms ? t("setup.conn.test.latency", { ms: probe.latency_ms }) : "");
+        item.appendChild(el("p", "probe " + (probe.ok ? "probe--ok" : "probe--fail"), msg));
+      }
       connectionsEl.appendChild(item);
     });
   }
 
-  function renderBlocked() {
+  function activateConn(conn) {
+    if (state.activating[conn.id]) return;
+    state.activating[conn.id] = true;
+    renderConnections();
+    api("/v1/connections/" + encodeURIComponent(conn.id) + "/activate", { method: "POST" })
+      .then(function () {
+        delete state.activating[conn.id];
+        sayKey("setup.conn.activated", { name: conn.name }, "ok");
+        clearError();
+        return reload();
+      })
+      .catch(function (err) {
+        delete state.activating[conn.id];
+        showErrorText(err.message);
+        renderConnections();
+      });
+  }
+
+  function testConn(conn) {
+    if (state.testing[conn.id]) return;
+    state.testing[conn.id] = true;
+    delete state.probes[conn.id];
+    renderConnections();
+    api("/v1/connections/" + encodeURIComponent(conn.id) + "/probe", { method: "POST" })
+      .then(function (res) {
+        state.testing[conn.id] = false;
+        state.probes[conn.id] = {
+          ok: !!res.ok,
+          message: res.message || "",
+          latency_ms: res.latency_ms || 0
+        };
+        var tail = (res.message || "") + (res.latency_ms ? t("setup.conn.test.latency", { ms: res.latency_ms }) : "");
+        clearError();
+        if (res.ok) sayKey("setup.conn.test.ok", { message: tail }, "ok");
+        else sayKey("setup.conn.test.fail", { message: tail }, "err");
+        renderConnections();
+      })
+      .catch(function (err) {
+        state.testing[conn.id] = false;
+        showErrorText(err.message);
+        renderConnections();
+      });
+  }
+
+  function deleteConn(conn) {
+    if (state.deleting[conn.id]) return;
+    if (!window.confirm(t("setup.conn.delete.confirm", { name: conn.name }))) return;
+    state.deleting[conn.id] = true;
+    renderConnections();
+    api("/v1/connections/" + encodeURIComponent(conn.id), { method: "DELETE" })
+      .then(function () {
+        delete state.deleting[conn.id];
+        delete state.probes[conn.id];
+        sayKey("setup.conn.deleted", { name: conn.name }, "ok");
+        clearError();
+        return reload();
+      })
+      .catch(function (err) {
+        delete state.deleting[conn.id];
+        showErrorText(err.message);
+        renderConnections();
+      });
+  }
+
+  // ---- provider presets ----------------------------------------------------
+  function currentPreset() {
+    var checked = document.querySelector('input[name="preset"]:checked');
+    return checked && PRESETS[checked.value] ? checked.value : "openai";
+  }
+
+  function isLocalBase(base) {
+    try {
+      var host = new URL(base).hostname.toLowerCase();
+      if (host.charAt(0) === "[" && host.charAt(host.length - 1) === "]") host = host.slice(1, -1);
+      return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "0.0.0.0";
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function renderPresetFields() {
+    var key = currentPreset();
+    var preset = PRESETS[key];
+    var isDemo = preset.kind === "demo";
+    var isLocal = key === "ollama" || (key === "custom" && isLocalBase(connBaseEl.value.trim()));
+    var keyOptional = key === "ollama" || (key === "custom" && isLocal);
+
+    connBaseField.hidden = preset.kind !== "openai_compatible";
+    connKeyField.hidden = isDemo;
+    connPlannerField.hidden = isDemo;
+    connCriteriaField.hidden = isDemo;
+    connSttField.hidden = isDemo;
+
+    connHintEl.textContent = t("setup.preset." + key + ".hint");
+    connNameEl.placeholder = t("setup.preset." + key);
+    if (key === "custom") connBaseEl.placeholder = "https://api.example.com/v1";
+
+    connKeyLabel.textContent = keyOptional ? t("setup.conn.key.optional") : t("setup.conn.key");
+    connKeyEl.placeholder = isLocal ? t("setup.conn.key.placeholder.local") : t("setup.conn.key.placeholder");
+    connKeyHintEl.textContent = isLocal ? t("setup.conn.key.hint.local") : t("setup.conn.key.hint");
+  }
+
+  function applyPreset(resetValues) {
+    var preset = PRESETS[currentPreset()];
+    if (resetValues) {
+      connBaseEl.value = preset.base;
+      connPlannerEl.value = preset.planner;
+      connCriteriaEl.value = "";
+      connSttEl.value = "";
+    }
+    renderPresetFields();
+  }
+
+  // ---- safety policies -----------------------------------------------------
+  function setSafetyEnabled(on) {
+    [dndEnabledEl, dndStartEl, dndEndEl, pWatchEl, pTakeoverEl, pBackupsEl, blockInput,
+      document.getElementById("block-add"), document.getElementById("dnd-save")].forEach(function (node) {
+      if (node) node.disabled = !on;
+    });
+  }
+
+  function renderPolicies() {
+    blockInput.setAttribute("aria-label", t("setup.safety.blocklist"));
+    var p = state.policies;
+    if (!p) {
+      setSafetyEnabled(false);
+      blockedListEl.textContent = "";
+      if (state.policiesError) blockedListEl.appendChild(el("p", "muted", state.policiesError));
+      dndStateEl.textContent = "";
+      return;
+    }
+    setSafetyEnabled(true);
+    var dnd = p.dnd || {};
+    dndEnabledEl.checked = !!dnd.enabled;
+    dndStartEl.value = dnd.start || "22:00";
+    dndEndEl.value = dnd.end || "07:00";
+    dndStateEl.textContent = p.dnd_active ? t("setup.safety.dnd.active") : "";
+    pWatchEl.checked = !!p.watch_mode;
+    pTakeoverEl.checked = !!p.takeover_on_input;
+    pBackupsEl.checked = !!p.backups_enabled;
+
     blockedListEl.textContent = "";
-    var apps = (state.policies && state.policies.blocked_apps) || [];
+    var apps = p.blocked_apps || [];
     if (!apps.length) {
-      blockedListEl.appendChild(el("p", "muted", "No apps are blocked."));
+      blockedListEl.appendChild(el("p", "muted", t("setup.safety.blocklist.empty")));
       return;
     }
     apps.forEach(function (name) {
@@ -364,175 +1080,428 @@ window.ZORO_I18N = /*ZORO_I18N*/ || {};
       tag.appendChild(el("span", "", name));
       var remove = el("button", "", "\u00d7");
       remove.type = "button";
-      remove.setAttribute("aria-label", "Remove " + name + " from the blocklist");
+      remove.setAttribute("aria-label", t("setup.safety.blocklist.remove", { name: name }));
       remove.addEventListener("click", function () {
         var next = apps.filter(function (app) { return app !== name; });
-        patchPolicies({ blocked_apps: next }, "Removed " + name + " from the blocklist").catch(function () {});
+        patchPolicies({ blocked_apps: next }, "setup.safety.blocklist.removed", { name: name });
       });
       tag.appendChild(remove);
       blockedListEl.appendChild(tag);
     });
   }
 
-  function renderPolicies() {
-    var p = state.policies;
-    if (!p) return;
-    document.getElementById("dnd-enabled").checked = !!p.dnd.enabled;
-    document.getElementById("dnd-start").value = p.dnd.start;
-    document.getElementById("dnd-end").value = p.dnd.end;
-    document.getElementById("dnd-state").textContent = p.dnd_active ? "Quiet hours are active now." : "";
-    document.getElementById("p-watch").checked = !!p.watch_mode;
-    document.getElementById("p-takeover").checked = !!p.takeover_on_input;
-    document.getElementById("p-backups").checked = !!p.backups_enabled;
-    renderBlocked();
+  function refreshPolicies() {
+    return api("/v1/policies")
+      .then(function (body) {
+        state.policies = body;
+        state.policiesError = "";
+        renderPolicies();
+      })
+      .catch(function (err) {
+        state.policiesError = err.message;
+        renderPolicies();
+      });
+  }
+
+  function patchPolicies(patch, okKey, okVars) {
+    return api("/v1/policies", { method: "PATCH", body: patch })
+      .then(function (body) {
+        state.policies = body;
+        state.policiesError = "";
+        renderPolicies();
+        if (okKey) sayKey(okKey, okVars, "ok");
+        clearError();
+        return true;
+      })
+      .catch(function (err) {
+        showErrorText(err.message);
+        return refreshPolicies().then(function () { return false; });
+      });
+  }
+
+  // ---- routines ------------------------------------------------------------
+  function weekdayLabel(index) {
+    return t(WEEKDAYS[index] || "weekday.mon");
+  }
+
+  function describeSchedule(schedule) {
+    if (!schedule || !schedule.kind) return t("setup.routines.schedule");
+    if (schedule.kind === "once") return t("setup.routines.desc.once", { at: formatTime(schedule.at) });
+    if (schedule.kind === "interval") return t("setup.routines.desc.interval", { minutes: schedule.minutes });
+    if (schedule.kind === "daily") return t("setup.routines.desc.daily", { time: schedule.time });
+    if (schedule.kind === "weekly") {
+      var days = (schedule.days || []).slice().sort(function (a, b) { return a - b; }).map(weekdayLabel).join(", ");
+      return t("setup.routines.desc.weekly", { days: days, time: schedule.time });
+    }
+    return t("setup.routines.schedule");
   }
 
   function renderRoutines() {
     routinesEl.textContent = "";
+    if (state.routinesError) {
+      routinesEl.appendChild(el("p", "muted", state.routinesError));
+      return;
+    }
     if (!state.routines.length) {
-      routinesEl.appendChild(el("p", "muted", "No scheduled routines."));
+      routinesEl.appendChild(el("p", "muted", t("setup.routines.empty")));
       return;
     }
     state.routines.forEach(function (routine) {
       var item = el("div", "item");
       var head = el("div", "item-head");
-      head.appendChild(el("strong", "", routine.name));
-      head.appendChild(el("span", "badge " + (routine.enabled ? "on" : "off"), routine.enabled ? "enabled" : "disabled"));
+      head.appendChild(el("strong", "routine-name", routine.name));
+      head.appendChild(el("span", "badge " + (routine.enabled ? "badge--on" : "badge--off"), routine.enabled ? t("setup.routines.enabled") : t("setup.routines.disabled")));
       item.appendChild(head);
-      item.appendChild(el("div", "", routine.goal));
-      item.appendChild(el("div", "muted", describeSchedule(routine.schedule) + " \u00b7 next: " + (routine.next_run_at || "-") + (routine.last_error ? " \u00b7 last error: " + routine.last_error : "")));
-      var runBtn = el("button", "", "Run now");
+      item.appendChild(el("p", "routine-goal", routine.goal));
+      var meta = [describeSchedule(routine.schedule)];
+      meta.push(routine.next_run_at ? t("setup.routines.next", { time: formatTime(routine.next_run_at) }) : t("setup.routines.nextNone"));
+      if (routine.last_run_at) meta.push(t("setup.routines.last", { time: formatTime(routine.last_run_at) }));
+      item.appendChild(el("div", "item-meta", meta.join(" \u00b7 ")));
+      if (routine.last_error) item.appendChild(el("div", "item-meta routine-error", t("setup.routines.lastError", { error: routine.last_error })));
+
+      var actions = el("div", "item-actions");
+      var running = !!state.running[routine.id];
+      var runBtn = el("button", "btn btn-sm btn-primary", running ? t("setup.routines.running") : t("setup.routines.run"));
       runBtn.type = "button";
-      runBtn.addEventListener("click", function () {
-        runBtn.disabled = true;
-        api("/v1/routines/" + encodeURIComponent(routine.id) + "/run-now", { method: "POST" })
-          .then(function (res) { say("Routine started task " + res.task_id); runBtn.disabled = false; return reload(); })
-          .catch(function (err) { showError(err.message); runBtn.disabled = false; });
-      });
-      item.appendChild(runBtn);
+      runBtn.disabled = running;
+      runBtn.addEventListener("click", function () { runRoutine(routine); });
+      actions.appendChild(runBtn);
+
+      var toggleBtn = el("button", "btn btn-sm", routine.enabled ? t("setup.routines.disable") : t("setup.routines.enable"));
+      toggleBtn.type = "button";
+      toggleBtn.disabled = !!state.toggling[routine.id];
+      toggleBtn.addEventListener("click", function () { toggleRoutine(routine); });
+      actions.appendChild(toggleBtn);
+
+      var delBtn = el("button", "btn btn-sm btn-danger", t("setup.routines.delete"));
+      delBtn.type = "button";
+      delBtn.disabled = !!state.deletingRoutines[routine.id];
+      delBtn.addEventListener("click", function () { deleteRoutine(routine); });
+      actions.appendChild(delBtn);
+
+      item.appendChild(actions);
       routinesEl.appendChild(item);
     });
   }
 
-  function loadConnections() {
-    return api("/v1/connections").then(function (body) { state.connections = body.connections || []; renderConnections(); })
-      .catch(function (err) { if (/503|disabled|vault/i.test(err.message)) connectionsEl.appendChild(el("p", "muted", err.message)); else throw err; });
-  }
-  function loadPolicies() {
-    return api("/v1/policies").then(function (body) { state.policies = body; renderPolicies(); });
-  }
-  function loadRoutines() {
-    return api("/v1/routines").then(function (body) { state.routines = body.routines || []; renderRoutines(); })
-      .catch(function () { state.routines = []; renderRoutines(); });
-  }
-  function reload() {
-    return Promise.all([
-      api("/v1/health").then(renderHealth).catch(function () { renderHealth(null); }),
-      loadConnections().catch(function (err) { showError(err.message); }),
-      loadPolicies().catch(function (err) { showError(err.message); }),
-      loadRoutines()
-    ]);
+  function runRoutine(routine) {
+    if (state.running[routine.id]) return;
+    state.running[routine.id] = true;
+    renderRoutines();
+    api("/v1/routines/" + encodeURIComponent(routine.id) + "/run-now", { method: "POST" })
+      .then(function (res) {
+        delete state.running[routine.id];
+        if (res && res.task_id) sayKey("setup.routines.started", { id: res.task_id }, "ok");
+        else sayKey("setup.routines.startedNoTask", null, "ok");
+        clearError();
+        return reload();
+      })
+      .catch(function (err) {
+        delete state.running[routine.id];
+        showErrorText(err.message);
+        renderRoutines();
+        // Pick up last_error / last_run_at recorded by the brain for this run.
+        return reload();
+      });
   }
 
-  function patchPolicies(patch, okMessage) {
-    return api("/v1/policies", { method: "PATCH", body: patch }).then(function (body) {
-      state.policies = body;
-      renderPolicies();
-      if (okMessage) say(okMessage);
-      showError("");
-      return body;
-    }).catch(function (err) {
-      showError(err.message);
-      return loadPolicies().catch(function () {});
+  function toggleRoutine(routine) {
+    if (state.toggling[routine.id]) return;
+    var next = !routine.enabled;
+    state.toggling[routine.id] = true;
+    renderRoutines();
+    api("/v1/routines/" + encodeURIComponent(routine.id), { method: "PATCH", body: { enabled: next } })
+      .then(function () {
+        delete state.toggling[routine.id];
+        if (next) sayKey("setup.routines.toggledOn", { name: routine.name }, "ok");
+        else sayKey("setup.routines.toggledOff", { name: routine.name }, "ok");
+        clearError();
+        return reload();
+      })
+      .catch(function (err) {
+        delete state.toggling[routine.id];
+        showErrorText(err.message);
+        renderRoutines();
+      });
+  }
+
+  function deleteRoutine(routine) {
+    if (state.deletingRoutines[routine.id]) return;
+    if (!window.confirm(t("setup.routines.delete.confirm", { name: routine.name }))) return;
+    state.deletingRoutines[routine.id] = true;
+    renderRoutines();
+    api("/v1/routines/" + encodeURIComponent(routine.id), { method: "DELETE" })
+      .then(function () {
+        delete state.deletingRoutines[routine.id];
+        sayKey("setup.routines.deleted", { name: routine.name }, "ok");
+        clearError();
+        return reload();
+      })
+      .catch(function (err) {
+        delete state.deletingRoutines[routine.id];
+        showErrorText(err.message);
+        renderRoutines();
+      });
+  }
+
+  function updateRoutineFields() {
+    var kind = routineKindEl.value;
+    routineOnceField.hidden = kind !== "once";
+    routineIntervalField.hidden = kind !== "interval";
+    routineTimeField.hidden = kind !== "daily" && kind !== "weekly";
+    routineDaysField.hidden = kind !== "weekly";
+  }
+
+  function getCheckedDays() {
+    var boxes = routineDaysField.querySelectorAll("input[type=checkbox]");
+    var days = [];
+    for (var i = 0; i < boxes.length; i++) {
+      if (boxes[i].checked) days.push(Number(boxes[i].value));
+    }
+    days.sort(function (a, b) { return a - b; });
+    return days;
+  }
+
+  // ---- load + render -------------------------------------------------------
+  function renderAll() {
+    renderStatus();
+    renderError();
+    renderHealth();
+    renderConnections();
+    renderPolicies();
+    renderRoutines();
+    renderPresetFields();
+    connSaveLabel.textContent = connSaving ? t("setup.conn.saving") : t("setup.conn.save");
+    routineSaveLabel.textContent = routineSaving ? t("setup.routines.saving") : t("setup.routines.save");
+  }
+
+  function result(promise) {
+    return promise.then(
+      function (body) { return { ok: true, body: body }; },
+      function (err) { return { ok: false, error: err }; }
+    );
+  }
+
+  function reload() {
+    return Promise.all([
+      result(api("/v1/health")),
+      result(api("/v1/connections")),
+      result(api("/v1/policies")),
+      result(api("/v1/routines"))
+    ]).then(function (results) {
+      var healthRes = results[0], connRes = results[1], polRes = results[2], routRes = results[3];
+      state.checking = false;
+      state.health = healthRes.ok ? healthRes.body : null;
+      if (connRes.ok) {
+        state.connections = connRes.body.connections || [];
+        state.connectionsError = "";
+        state.connLoaded = true;
+      } else {
+        state.connectionsError = (connRes.error && connRes.error.message) || "";
+      }
+      if (polRes.ok) {
+        state.policies = polRes.body;
+        state.policiesError = "";
+      } else {
+        state.policies = null;
+        state.policiesError = (polRes.error && polRes.error.message) || "";
+      }
+      if (routRes.ok) {
+        state.routines = routRes.body.routines || [];
+        state.routinesError = "";
+      } else {
+        state.routinesError = (routRes.error && routRes.error.message) || "";
+      }
+      if (!healthRes.ok) {
+        var msg = healthRes.error && healthRes.error.message;
+        if (!msg || msg === "Failed to fetch" || (healthRes.error && healthRes.error.name === "TypeError")) {
+          showErrorKey("setup.error.unreachable");
+        } else {
+          showErrorText(msg);
+        }
+      } else if (state.error && state.error.key === "setup.error.unreachable") {
+        clearError();
+      }
+      renderAll();
+      if (state.firstLoad) {
+        state.firstLoad = false;
+        if (healthRes.ok && connRes.ok && !state.connections.length) {
+          sayKey("setup.welcome", null, "info");
+        }
+      }
     });
   }
 
-  document.getElementById("conn-kind").addEventListener("change", function (event) {
-    var kind = event.target.value;
-    document.getElementById("compat-fields").hidden = kind !== "openai_compatible";
-    document.getElementById("key-field").hidden = kind === "demo";
-    document.getElementById("model-fields").hidden = kind === "demo";
-    document.getElementById("conn-hint").textContent =
-      kind === "demo" ? "Uses the built-in simulated desktop; no key needed." :
-      kind === "openai" ? "Uses api.openai.com with your key." :
-      "Talks to your own OpenAI-compatible endpoint.";
+  // ---- events --------------------------------------------------------------
+  document.querySelectorAll('input[name="preset"]').forEach(function (radio) {
+    radio.addEventListener("change", function () {
+      if (radio.checked) applyPreset(true);
+    });
+  });
+  connBaseEl.addEventListener("input", function () {
+    if (currentPreset() === "custom" || currentPreset() === "ollama") renderPresetFields();
   });
 
-  document.getElementById("conn-form").addEventListener("submit", function (event) {
+  connForm.addEventListener("submit", function (event) {
     event.preventDefault();
-    showError("");
-    var kind = document.getElementById("conn-kind").value;
-    var name = document.getElementById("conn-name").value.trim();
-    var payload = { name: name, kind: kind };
-    if (kind === "openai_compatible") {
-      payload.base_url = document.getElementById("conn-base").value.trim();
-      if (!payload.base_url) { showError("Base URL is required for an OpenAI-compatible connection."); return; }
-    }
-    if (kind !== "demo") {
-      var key = document.getElementById("conn-key").value.trim();
-      if (key) payload.api_key = key;
-      var models = {};
-      var planner = document.getElementById("conn-planner").value.trim();
-      var criteria = document.getElementById("conn-criteria").value.trim();
-      var stt = document.getElementById("conn-stt").value.trim();
-      if (planner) models.planner = planner;
+    clearError();
+    var key = currentPreset();
+    var preset = PRESETS[key];
+    var name = connNameEl.value.trim();
+    if (!name) { showErrorKey("setup.err.nameRequired"); connNameEl.focus(); return; }
+    var payload = { name: name, kind: preset.kind };
+    if (preset.kind !== "demo") {
+      var base = connBaseEl.value.trim();
+      if (preset.kind === "openai_compatible" && !base) {
+        showErrorKey("setup.err.baseRequired"); connBaseEl.focus(); return;
+      }
+      var apiKey = connKeyEl.value.trim();
+      var local = key === "ollama" || isLocalBase(base);
+      if (!apiKey && !local) {
+        showErrorKey("setup.err.keyRequired"); connKeyEl.focus(); return;
+      }
+      if (preset.kind === "openai_compatible") payload.base_url = base;
+      if (apiKey) payload.api_key = apiKey;
+      var planner = connPlannerEl.value.trim();
+      if (!planner) {
+        showErrorKey("setup.err.plannerRequired"); connPlannerEl.focus(); return;
+      }
+      var criteria = connCriteriaEl.value.trim();
+      var stt = connSttEl.value.trim();
+      var models = { planner: planner };
       if (criteria) models.criteria = criteria;
       if (stt) models.stt = stt;
-      if (Object.keys(models).length) payload.models = models;
-      if (kind === "openai" && !key) { showError("An API key is required for an OpenAI connection."); return; }
-      if (kind === "openai_compatible" && !planner) { showError("A planner model is required for an OpenAI-compatible connection."); return; }
+      payload.models = models;
     }
-    var saveBtn = document.getElementById("conn-save");
-    saveBtn.disabled = true;
-    api("/v1/connections", { method: "POST", body: payload }).then(function (body) {
-      document.getElementById("conn-form").reset();
-      document.getElementById("conn-key").value = "";
-      document.getElementById("conn-kind").dispatchEvent(new Event("change"));
-      say("Saved connection \u201c" + body.connection.name + "\u201d. Select \u201cUse this connection\u201d to activate it.");
-      return reload();
-    }).catch(function (err) { showError(err.message); }).then(function () { saveBtn.disabled = false; });
+    connSaving = true;
+    connSaveBtn.disabled = true;
+    connSaveLabel.textContent = t("setup.conn.saving");
+    api("/v1/connections", { method: "POST", body: payload })
+      .then(function (body) {
+        var saved = (body && body.connection) || {};
+        var savedName = saved.name || name;
+        connForm.reset();
+        connNameEl.value = "";
+        connKeyEl.value = "";
+        applyPreset(true);
+        connSaving = false;
+        connSaveBtn.disabled = false;
+        connSaveLabel.textContent = t("setup.conn.save");
+        // The first saved connection becomes active automatically.
+        if (saved.active) sayKey("setup.conn.activated", { name: savedName }, "ok");
+        else sayKey("setup.conn.saved", { name: savedName }, "ok");
+        return reload();
+      })
+      .catch(function (err) {
+        connSaving = false;
+        connSaveBtn.disabled = false;
+        connSaveLabel.textContent = t("setup.conn.save");
+        showErrorText(err.message);
+      });
   });
 
   document.getElementById("block-form").addEventListener("submit", function (event) {
     event.preventDefault();
-    var input = document.getElementById("block-input");
-    var name = input.value.trim();
+    var name = blockInput.value.trim();
     if (!name) return;
-    var apps = ((state.policies && state.policies.blocked_apps) || []).concat([name]);
-    patchPolicies({ blocked_apps: apps }, "Blocked " + name).then(function () {
-      input.value = "";
-    });
+    var apps = (state.policies && state.policies.blocked_apps) || [];
+    var lower = name.toLowerCase();
+    var exists = apps.some(function (app) { return String(app).toLowerCase() === lower; });
+    if (exists) {
+      sayKey("setup.safety.blocklist.duplicate", { name: name }, "err");
+      return;
+    }
+    patchPolicies({ blocked_apps: apps.concat([name]) }, "setup.safety.blocklist.added", { name: name })
+      .then(function (ok) { if (ok) blockInput.value = ""; });
   });
 
   document.getElementById("dnd-form").addEventListener("submit", function (event) {
     event.preventDefault();
     var current = (state.policies && state.policies.dnd) || {};
     var dnd = {
-      enabled: document.getElementById("dnd-enabled").checked,
-      start: document.getElementById("dnd-start").value,
-      end: document.getElementById("dnd-end").value
+      enabled: dndEnabledEl.checked,
+      start: dndStartEl.value,
+      end: dndEndEl.value
     };
     if (current.days !== undefined && current.days !== null) dnd.days = current.days;
-    patchPolicies({ dnd: dnd }, "Quiet hours saved.");
+    patchPolicies({ dnd: dnd }, "setup.safety.dnd.saved");
   });
 
   [["p-watch", "watch_mode"], ["p-takeover", "takeover_on_input"], ["p-backups", "backups_enabled"]].forEach(function (pair) {
-    var checkbox = document.getElementById(pair[0]);
-    checkbox.addEventListener("change", function () {
+    var box = document.getElementById(pair[0]);
+    box.addEventListener("change", function () {
       var patch = {};
-      patch[pair[1]] = checkbox.checked;
-      patchPolicies(patch, "Setting saved.");
+      patch[pair[1]] = box.checked;
+      patchPolicies(patch, "setup.safety.saved");
     });
   });
 
-  reload().then(function () {
-    // Surface a first-run hint when there are no connections at all.
-    if (state.connections && !state.connections.length) {
-      statusEl.hidden = false;
-      statusEl.className = "status";
-      statusEl.textContent = "Welcome! Add a model connection below (or pick Demo brain to try Zoro without a key).";
+  routineKindEl.addEventListener("change", updateRoutineFields);
+
+  routineForm.addEventListener("submit", function (event) {
+    event.preventDefault();
+    clearError();
+    var name = routineNameEl.value.trim();
+    var goal = routineGoalEl.value.trim();
+    if (!name) { showErrorKey("setup.routines.err.name"); routineNameEl.focus(); return; }
+    if (!goal) { showErrorKey("setup.routines.err.goal"); routineGoalEl.focus(); return; }
+    var kind = routineKindEl.value;
+    var schedule = { kind: kind };
+    if (kind === "once") {
+      var rawAt = routineAtEl.value;
+      var when = rawAt ? new Date(rawAt) : null;
+      if (!rawAt || !when || isNaN(when.getTime())) {
+        showErrorKey("setup.routines.err.at"); routineAtEl.focus(); return;
+      }
+      schedule.at = when.toISOString();
+    } else if (kind === "interval") {
+      var rawMinutes = routineMinutesEl.value.trim();
+      var minutes = Number(rawMinutes);
+      if (!rawMinutes || !isFinite(minutes) || Math.floor(minutes) !== minutes || minutes < 1 || minutes > 10080) {
+        showErrorKey("setup.routines.err.minutes"); routineMinutesEl.focus(); return;
+      }
+      schedule.minutes = minutes;
+    } else if (kind === "daily" || kind === "weekly") {
+      var time = routineTimeEl.value;
+      if (!/^\d{2}:\d{2}$/.test(time)) {
+        showErrorKey("setup.routines.err.at"); routineTimeEl.focus(); return;
+      }
+      schedule.time = time;
+      if (kind === "weekly") {
+        var days = getCheckedDays();
+        if (!days.length) { showErrorKey("setup.routines.err.days"); return; }
+        schedule.days = days;
+      }
     }
+    routineSaving = true;
+    routineSaveBtn.disabled = true;
+    routineSaveLabel.textContent = t("setup.routines.saving");
+    api("/v1/routines", { method: "POST", body: { name: name, goal: goal, schedule: schedule, enabled: true } })
+      .then(function () {
+        routineForm.reset();
+        routineMinutesEl.value = "60";
+        routineTimeEl.value = "09:00";
+        updateRoutineFields();
+        routineSaving = false;
+        routineSaveBtn.disabled = false;
+        routineSaveLabel.textContent = t("setup.routines.save");
+        sayKey("setup.routines.saved", { name: name }, "ok");
+        return reload();
+      })
+      .catch(function (err) {
+        routineSaving = false;
+        routineSaveBtn.disabled = false;
+        routineSaveLabel.textContent = t("setup.routines.save");
+        showErrorText(err.message);
+      });
   });
+
+  window.zoroOnLang(function () { renderAll(); });
+
+  applyPreset(true);
+  updateRoutineFields();
+  renderAll();
+  reload();
 })();
 </script>
 </body>

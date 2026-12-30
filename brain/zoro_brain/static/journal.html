@@ -3,227 +3,469 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>Zoro Activity Journal</title>
 <style>
   :root {
     color-scheme: light dark;
-    --bg: #0f1218;
-    --panel: #181c25;
-    --panel-2: #1f2430;
-    --text: #e8eaf0;
-    --muted: #9aa3b2;
-    --line: #2b3242;
-    --accent: #6ea8fe;
-    --ok: #3fb950;
-    --warn: #d29922;
-    --bad: #f85149;
-    --focus: #ffd166;
+    --font: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+    --radius-lg: 18px;
+    --radius: 12px;
+    --radius-sm: 9px;
+    --shadow: 0 1px 2px rgba(15, 23, 42, .05), 0 14px 34px -22px rgba(15, 23, 42, .35);
+    --bg: #f3f6fc;
+    --glow-a: rgba(37, 99, 235, .10);
+    --glow-b: rgba(14, 165, 233, .09);
+    --panel: #ffffff;
+    --panel-2: #f8fafd;
+    --panel-3: #eef3fb;
+    --text: #0f172a;
+    --muted: #5b6b84;
+    --line: #dbe3ef;
+    --line-strong: #c5d1e2;
+    --accent: #2563eb;
+    --accent-hover: #1d4ed8;
+    --accent-soft: #eff6ff;
+    --on-accent: #ffffff;
+    --ok: #15803d;
+    --ok-soft: #ecfdf3;
+    --ok-line: #a7e3bd;
+    --warn: #b45309;
+    --warn-soft: #fff7e6;
+    --warn-line: #f4d08a;
+    --bad: #dc2626;
+    --bad-soft: #fef2f2;
+    --bad-line: #f5b5b5;
+    --info: #0369a1;
+    --info-soft: #eff8ff;
+    --info-line: #b6ddf5;
+    --focus: #0ea5e9;
   }
-  @media (prefers-color-scheme: light) {
+  @media (prefers-color-scheme: dark) {
     :root {
-      --bg: #f4f6fa;
-      --panel: #ffffff;
-      --panel-2: #eef1f6;
-      --text: #161a22;
-      --muted: #5a6474;
-      --line: #d7dce5;
-      --accent: #1f5fbf;
-      --ok: #1a7f37;
-      --warn: #9a6700;
-      --bad: #cf222e;
-      --focus: #b45309;
+      --shadow: 0 1px 2px rgba(0, 0, 0, .35), 0 18px 40px -24px rgba(0, 0, 0, .8);
+      --bg: #090f1d;
+      --glow-a: rgba(59, 130, 246, .18);
+      --glow-b: rgba(14, 165, 233, .12);
+      --panel: #111a2c;
+      --panel-2: #162036;
+      --panel-3: #1b2740;
+      --text: #e8eefb;
+      --muted: #93a3bd;
+      --line: #243149;
+      --line-strong: #33435f;
+      --accent: #6ea2ff;
+      --accent-hover: #8bb5ff;
+      --accent-soft: rgba(110, 162, 255, .13);
+      --on-accent: #071226;
+      --ok: #4ade80;
+      --ok-soft: rgba(74, 222, 128, .12);
+      --ok-line: rgba(74, 222, 128, .34);
+      --warn: #fbbf24;
+      --warn-soft: rgba(251, 191, 36, .12);
+      --warn-line: rgba(251, 191, 36, .34);
+      --bad: #f87171;
+      --bad-soft: rgba(248, 113, 113, .12);
+      --bad-line: rgba(248, 113, 113, .36);
+      --info: #7dd3fc;
+      --info-soft: rgba(125, 211, 252, .12);
+      --info-line: rgba(125, 211, 252, .32);
+      --focus: #7dd3fc;
     }
   }
   * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
   body {
     margin: 0;
-    font: 15px/1.5 "Segoe UI", system-ui, -apple-system, sans-serif;
-    background: var(--bg);
+    min-height: 100vh;
+    font: 15px/1.55 var(--font);
     color: var(--text);
+    background:
+      radial-gradient(1100px 520px at 10% -10%, var(--glow-a), transparent 60%),
+      radial-gradient(900px 480px at 100% 0%, var(--glow-b), transparent 55%),
+      var(--bg);
+    background-attachment: fixed;
+    -webkit-font-smoothing: antialiased;
   }
-  header {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 12px;
-    align-items: center;
-    justify-content: space-between;
-    padding: 16px 24px;
-    border-bottom: 1px solid var(--line);
-    background: var(--panel);
-  }
-  h1 { font-size: 20px; margin: 0; letter-spacing: 0.01em; }
-  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
-  .chip {
-    font-size: 12px;
-    padding: 3px 10px;
-    border-radius: 999px;
-    border: 1px solid var(--line);
-    background: var(--panel-2);
-    color: var(--muted);
-    white-space: nowrap;
-  }
-  .chip.on { color: var(--text); border-color: var(--accent); }
-  .chip.warn { color: var(--warn); border-color: var(--warn); }
-  main { max-width: 1040px; margin: 0 auto; padding: 20px 24px 64px; }
-  .toolbar {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 10px;
-    align-items: center;
-    margin-bottom: 16px;
-  }
-  input[type="search"], select, button {
-    font: inherit;
-    color: var(--text);
-    background: var(--panel);
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    padding: 7px 10px;
-  }
-  input[type="search"] { min-width: 220px; flex: 1 1 220px; }
-  button { cursor: pointer; }
-  button:hover { border-color: var(--accent); }
-  button:disabled { opacity: 0.55; cursor: not-allowed; }
-  :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
-  .card {
-    background: var(--panel);
-    border: 1px solid var(--line);
-    border-radius: 12px;
-    padding: 16px 18px;
-    margin-bottom: 14px;
-  }
-  .card-head {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 10px;
-    align-items: baseline;
-    justify-content: space-between;
-  }
-  .goal { font-weight: 600; margin: 0; font-size: 16px; overflow-wrap: anywhere; }
-  .meta { color: var(--muted); font-size: 12.5px; }
-  .badge {
-    font-size: 12px;
-    font-weight: 600;
-    padding: 2px 9px;
-    border-radius: 6px;
-    border: 1px solid currentColor;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-  }
-  .badge.completed { color: var(--ok); }
-  .badge.unverified, .badge.awaiting_approval { color: var(--warn); }
-  .badge.failed, .badge.cancelled { color: var(--bad); }
-  .badge.running, .badge.queued, .badge.verifying { color: var(--accent); }
-  .headline { margin: 10px 0 4px; font-size: 15px; overflow-wrap: anywhere; }
-  .proof { list-style: none; margin: 10px 0 0; padding: 0; }
-  .proof li {
-    display: flex;
-    gap: 8px;
-    padding: 6px 0;
-    border-top: 1px dashed var(--line);
-    overflow-wrap: anywhere;
-  }
-  .proof .mark { font-weight: 700; min-width: 1.2em; }
-  .proof .pass .mark { color: var(--ok); }
-  .proof .fail .mark { color: var(--bad); }
-  .proof .detail { color: var(--muted); font-size: 13px; }
-  .card-foot {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 10px;
-    align-items: center;
-    justify-content: space-between;
-    margin-top: 12px;
-  }
-  .actions { display: flex; gap: 8px; flex-wrap: wrap; }
-  .empty { color: var(--muted); padding: 32px 0; text-align: center; }
-  .error {
-    border: 1px solid var(--bad);
-    color: var(--bad);
-    border-radius: 8px;
-    padding: 10px 12px;
-    margin-bottom: 14px;
-  }
+  a { color: var(--accent); }
   .sr-only {
     position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
     overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
   }
+  :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+
+  /* ---- top bar ---- */
+  .topbar {
+    position: sticky; top: 0; z-index: 20;
+    background: var(--panel);
+    background: color-mix(in srgb, var(--panel) 86%, transparent);
+    -webkit-backdrop-filter: blur(14px) saturate(1.25);
+    backdrop-filter: blur(14px) saturate(1.25);
+    border-bottom: 1px solid var(--line);
+  }
+  .topbar-inner {
+    max-width: 1080px; margin: 0 auto; padding: 13px 24px;
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 14px 18px; flex-wrap: wrap;
+  }
+  .brand { display: inline-flex; align-items: center; gap: 12px; color: inherit; text-decoration: none; }
+  .brand-mark { display: inline-flex; color: var(--accent); }
+  .brand-mark svg { display: block; }
+  .eyebrow {
+    display: block; margin: 0 0 2px; font-size: 10.5px; font-weight: 700;
+    letter-spacing: .16em; text-transform: uppercase; color: var(--accent); line-height: 1.2;
+  }
+  h1 { margin: 0; font-size: 19px; font-weight: 650; letter-spacing: -0.01em; line-height: 1.15; }
+  .top-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .nav {
+    display: flex; gap: 3px; padding: 4px; border-radius: 999px;
+    background: var(--panel-3); border: 1px solid var(--line);
+  }
+  .navlink {
+    padding: 6px 14px; border-radius: 999px; font-size: 13px; font-weight: 600;
+    color: var(--muted); text-decoration: none; white-space: nowrap;
+    transition: background .15s ease, color .15s ease, box-shadow .15s ease;
+  }
+  .navlink:hover { color: var(--text); }
+  .navlink[aria-current="page"] {
+    background: var(--panel); color: var(--text);
+    box-shadow: 0 1px 3px rgba(15, 23, 42, .16);
+  }
+  select, input[type="search"] {
+    font: inherit; color: var(--text); background: var(--panel);
+    border: 1px solid var(--line-strong); border-radius: 10px;
+    padding: 8px 12px; min-height: 40px;
+    transition: border-color .15s ease, box-shadow .15s ease, background .15s ease;
+  }
+  select:hover, input[type="search"]:hover { border-color: var(--accent); }
+  select:focus-visible, input[type="search"]:focus-visible { outline-offset: 1px; }
+  .lang-select { font-size: 13px; padding: 7px 8px; min-height: 38px; border-radius: 10px; }
+
+  /* ---- layout ---- */
+  .page { max-width: 1080px; margin: 0 auto; padding: 26px 24px 64px; }
+  .hero { display: flex; align-items: center; justify-content: space-between; gap: 14px 20px; flex-wrap: wrap; }
+  .lede { margin: 0; max-width: 62ch; color: var(--muted); font-size: 14.5px; }
+
+  .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 20px 0 14px; }
+  .stat {
+    position: relative; overflow: hidden;
+    background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 14px 16px 13px; box-shadow: var(--shadow);
+  }
+  .stat::before {
+    content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px;
+    background: var(--line-strong); opacity: .9;
+  }
+  .stat-ok::before { background: var(--ok); }
+  .stat-warn::before { background: var(--warn); }
+  .stat-info::before { background: var(--info); }
+  .stat-value { font-size: 26px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  .stat-ok .stat-value { color: var(--ok); }
+  .stat-warn .stat-value { color: var(--warn); }
+  .stat-info .stat-value { color: var(--info); }
+  .stat-label { margin-top: 4px; color: var(--muted); font-size: 12.5px; font-weight: 600; }
+
+  .safety { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 7px;
+    padding: 5px 11px; border-radius: 999px;
+    border: 1px solid var(--line); background: var(--panel);
+    color: var(--muted); font-size: 12.5px; font-weight: 600; white-space: nowrap;
+  }
+  .chip .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--line-strong); flex: 0 0 auto; }
+  .chip b { color: var(--text); font-weight: 700; }
+  .chip.is-on { color: var(--text); }
+  .chip.is-on .dot { background: var(--ok); }
+  .chip.is-warn { color: var(--warn); border-color: var(--warn-line); background: var(--warn-soft); }
+  .chip.is-warn .dot { background: var(--warn); }
+  .chip.is-warn b { color: inherit; }
+
+  /* ---- buttons ---- */
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+    min-height: 38px; padding: 0 14px; border-radius: 10px;
+    border: 1px solid var(--line-strong); background: var(--panel); color: var(--text);
+    font: inherit; font-size: 13.5px; font-weight: 600; white-space: nowrap;
+    text-decoration: none; cursor: pointer;
+    transition: background .15s ease, border-color .15s ease, color .15s ease, transform .06s ease, box-shadow .15s ease;
+  }
+  .btn:hover { background: var(--panel-2); border-color: var(--accent); color: var(--accent); }
+  .btn:active { transform: translateY(1px); }
+  .btn:disabled { opacity: .55; cursor: not-allowed; transform: none; }
+  .btn-primary {
+    background: var(--accent); border-color: var(--accent); color: var(--on-accent);
+    box-shadow: 0 8px 18px -10px rgba(37, 99, 235, .8);
+  }
+  .btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); color: var(--on-accent); }
+  .btn-secondary { background: var(--accent-soft); border-color: transparent; color: var(--accent); }
+  .btn-secondary:hover { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+  .btn-ghost { background: transparent; border-color: transparent; color: var(--muted); }
+  .btn-ghost:hover { background: var(--panel-3); border-color: transparent; color: var(--text); }
+  .btn-sm { min-height: 32px; padding: 0 11px; border-radius: 8px; font-size: 12.5px; }
+
+  /* ---- toolbar ---- */
+  .toolbar {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+    padding: 12px 14px; margin-bottom: 18px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-lg);
+    box-shadow: var(--shadow);
+  }
+  .search-wrap { position: relative; flex: 1 1 240px; display: flex; }
+  .search-wrap svg {
+    position: absolute; left: 12px; top: 50%; width: 16px; height: 16px;
+    transform: translateY(-50%); color: var(--muted); pointer-events: none;
+  }
+  .search-wrap input { width: 100%; padding-left: 36px; background: var(--panel-2); }
+  .toolbar select { min-height: 40px; }
+  .toolbar .btn { min-height: 40px; }
+  #count { margin-left: auto; color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+
+  /* ---- banners + states ---- */
+  .banner {
+    display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px;
+    padding: 11px 14px; margin-bottom: 16px; border-radius: var(--radius);
+    border: 1px solid var(--line); background: var(--panel); font-size: 13.5px;
+  }
+  .banner[hidden] { display: none; }
+  .banner-error { border-color: var(--bad-line); background: var(--bad-soft); color: var(--bad); }
+  .banner strong { font-weight: 700; }
+
+  .task-list { display: flex; flex-direction: column; gap: 12px; }
+  .task {
+    background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-lg);
+    padding: 18px 20px; box-shadow: var(--shadow);
+    transition: border-color .15s ease;
+  }
+  .task:hover { border-color: var(--line-strong); }
+  .task-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px 16px; }
+  .task-title { min-width: 0; }
+  .goal { margin: 0; font-size: 16px; font-weight: 650; line-height: 1.35; letter-spacing: -0.005em; overflow-wrap: anywhere; }
+  .meta { margin: 3px 0 0; color: var(--muted); font-size: 12.5px; overflow-wrap: anywhere; }
+  .badge {
+    display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto;
+    padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line);
+    font-size: 12px; font-weight: 700; white-space: nowrap;
+    color: var(--muted); background: var(--panel-2);
+  }
+  .badge .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+  .badge--completed { color: var(--ok); background: var(--ok-soft); border-color: var(--ok-line); }
+  .badge--failed, .badge--cancelled { color: var(--bad); background: var(--bad-soft); border-color: var(--bad-line); }
+  .badge--unverified, .badge--awaiting_approval { color: var(--warn); background: var(--warn-soft); border-color: var(--warn-line); }
+  .badge--running, .badge--queued, .badge--verifying { color: var(--info); background: var(--info-soft); border-color: var(--info-line); }
+  .headline { margin: 12px 0 0; font-size: 14px; overflow-wrap: anywhere; }
+
+  .proof-block { margin-top: 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel-2); overflow: hidden; }
+  .proof-title {
+    margin: 0; padding: 9px 13px; border-bottom: 1px solid var(--line);
+    font-size: 11px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; color: var(--muted);
+  }
+  .proof-list { list-style: none; margin: 0; padding: 3px 0; }
+  .proof-item { display: flex; align-items: flex-start; gap: 10px; padding: 9px 13px; }
+  .proof-item + .proof-item { border-top: 1px dashed var(--line); }
+  .proof-mark {
+    flex: 0 0 20px; width: 20px; height: 20px; margin-top: 1px; border-radius: 50%;
+    display: inline-flex; align-items: center; justify-content: center;
+    font-size: 11.5px; font-weight: 800; line-height: 1;
+  }
+  .proof-item.pass .proof-mark { color: var(--ok); background: var(--ok-soft); border: 1px solid var(--ok-line); }
+  .proof-item.fail .proof-mark { color: var(--bad); background: var(--bad-soft); border: 1px solid var(--bad-line); }
+  .proof-body { min-width: 0; }
+  .proof-desc { font-size: 13.5px; font-weight: 600; overflow-wrap: anywhere; }
+  .proof-detail { margin-top: 2px; font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
+  .proof-note { margin: 0; padding: 10px 13px; font-size: 12.5px; color: var(--muted); }
+
+  .task-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px 14px; flex-wrap: wrap; margin-top: 14px; }
+  .task-foot .meta { margin: 0; }
+
+  .empty {
+    text-align: center; padding: 46px 24px;
+    background: var(--panel); border: 1px dashed var(--line-strong); border-radius: var(--radius-lg);
+  }
+  .empty-icon {
+    width: 48px; height: 48px; margin: 0 auto 12px; border-radius: 14px;
+    display: flex; align-items: center; justify-content: center;
+    background: var(--accent-soft); color: var(--accent);
+  }
+  .empty h2 { margin: 0 0 6px; font-size: 16px; font-weight: 650; }
+  .empty p { margin: 0 auto; max-width: 46ch; color: var(--muted); font-size: 13.5px; }
+  .empty .btn { margin-top: 14px; }
+
+  .loading { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 44px 16px; color: var(--muted); font-size: 13.5px; }
+  .spinner {
+    width: 18px; height: 18px; border-radius: 50%;
+    border: 2px solid var(--line-strong); border-top-color: var(--accent);
+    animation: spin .8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .page-footer { margin-top: 34px; text-align: center; color: var(--muted); font-size: 12.5px; }
+  .page-footer p { margin: 0; }
+
+  @media (max-width: 760px) {
+    .topbar-inner { padding: 12px 16px; }
+    .page { padding: 20px 16px 48px; }
+    .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    #count { margin-left: 0; flex-basis: 100%; }
+    .task { padding: 16px; }
+  }
+  @media (max-width: 460px) {
+    .task-head { flex-direction: column; }
+  }
   @media (prefers-reduced-motion: reduce) {
-    * { transition: none !important; animation: none !important; }
+    *, *::before, *::after { transition: none !important; animation: none !important; }
   }
   @media (forced-colors: active) {
-    .card, .chip, button, input, select { border: 1px solid CanvasText; }
+    .task, .stat, .toolbar, .chip, .badge, .btn, input, select, .empty, .proof-block, .nav { border: 1px solid CanvasText; }
+    .badge .dot, .chip .dot { forced-color-adjust: none; }
   }
 </style>
 </head>
 <body>
-<header>
-  <h1 data-i18n="journal.title">Activity journal</h1>
-  <div class="chips" id="chips" aria-label="Safety status"></div>
-  <label class="sr-only" for="lang-select" data-i18n="lang.label">Language</label>
-  <select id="lang-select" aria-label="Language">
-    <option value="en">English</option>
-    <option value="de">Deutsch</option>
-    <option value="fr">Fran&ccedil;ais</option>
-    <option value="es">Espa&ntilde;ol</option>
-  </select>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="/ui" aria-label="Zoro">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 32 32" width="32" height="32" focusable="false">
+          <rect x="1" y="1" width="30" height="30" rx="9" fill="currentColor"/>
+          <path d="M10.5 10.5h11l-11 11h11" fill="none" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </span>
+      <span class="brand-text">
+        <span class="eyebrow" data-i18n="journal.eyebrow">Zoro</span>
+        <h1 data-i18n="journal.title">Activity journal</h1>
+      </span>
+    </a>
+    <div class="top-actions">
+      <nav class="nav" aria-label="Pages">
+        <a class="navlink" href="/ui" aria-current="page" data-i18n="nav.journal">Activity journal</a>
+        <a class="navlink" href="/ui/setup" data-i18n="nav.setup">Setup</a>
+      </nav>
+      <label class="sr-only" for="lang-select" data-i18n="lang.label">Language</label>
+      <select id="lang-select" class="lang-select" aria-label="Language">
+        <option value="en">English</option>
+        <option value="de">Deutsch</option>
+        <option value="fr">Fran&ccedil;ais</option>
+        <option value="es">Espa&ntilde;ol</option>
+      </select>
+    </div>
+  </div>
 </header>
-<main>
-  <div id="error" class="error" role="alert" hidden></div>
+
+<main class="page">
+  <section class="hero">
+    <p class="lede" data-i18n="journal.subtitle">Every task Zoro ran, what it changed, and the proof it left behind.</p>
+    <a class="btn btn-secondary" href="/ui/setup" data-i18n="journal.setupCta">Open setup</a>
+  </section>
+
+  <section class="stats" id="stats"></section>
+
+  <div class="safety" id="chips" role="group" aria-label="Safety status" data-i18n-aria-label="journal.chip.label"></div>
+
+  <div id="error" class="banner banner-error" role="alert" hidden></div>
+
   <form class="toolbar" id="filters" role="search">
-    <label class="sr-only" for="q" data-i18n="journal.filter">Filter</label>
-    <input id="q" type="search" placeholder="Search goals and summaries" autocomplete="off">
-    <label class="sr-only" for="status">Filter by status</label>
+    <div class="search-wrap">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+        <circle cx="11" cy="11" r="7"></circle>
+        <path d="m20 20-4.2-4.2"></path>
+      </svg>
+      <label class="sr-only" for="q" data-i18n="journal.search">Search tasks</label>
+      <input id="q" type="search" placeholder="Search goals and summaries&hellip;" data-i18n-placeholder="journal.search.placeholder" autocomplete="off">
+    </div>
+    <label class="sr-only" for="status" data-i18n="journal.status.label">Filter by status</label>
     <select id="status">
-      <option value="">All statuses</option>
+      <option value="" data-i18n="journal.status.all">All statuses</option>
       <option value="completed" data-i18n="journal.status.completed">Completed</option>
-      <option value="unverified">Unverified</option>
+      <option value="unverified" data-i18n="journal.status.unverified">Unverified</option>
       <option value="failed" data-i18n="journal.status.failed">Failed</option>
-      <option value="cancelled">Cancelled</option>
+      <option value="cancelled" data-i18n="journal.status.cancelled">Cancelled</option>
     </select>
-    <button type="submit" data-i18n="journal.refresh">Refresh</button>
-    <span class="meta" id="count" aria-live="polite"></span>
+    <button type="submit" class="btn" id="refresh-btn">
+      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+        <path d="M20 11a8 8 0 0 0-14.5-4.6L4 8"></path>
+        <path d="M4 4v4h4"></path>
+        <path d="M4 13a8 8 0 0 0 14.5 4.6L20 16"></path>
+        <path d="M20 20v-4h-4"></path>
+      </svg>
+      <span id="refresh-label" data-i18n="journal.refresh">Refresh</span>
+    </button>
+    <span id="count" role="status" aria-live="polite"></span>
   </form>
-  <section id="tasks" aria-label="Tasks"></section>
+
+  <section id="tasks" class="task-list" aria-label="Tasks" data-i18n-aria-label="journal.tasks.label"></section>
+
+  <footer class="page-footer">
+    <p data-i18n="journal.footer">Zoro runs on your PC. This page talks only to your local brain.</p>
+  </footer>
 </main>
+
 <script>
 // ---- i18n: language from ?lang= > saved preference > browser language ----
 window.ZORO_I18N = /*ZORO_I18N*/ || {};
 (function () {
   "use strict";
-  var supported = Object.keys(window.ZORO_I18N);
+  var I18N = window.ZORO_I18N || {};
+  var supported = Object.keys(I18N);
   function pick(code) {
-    var base = (code || "").toLowerCase().split("-")[0];
+    var base = String(code || "").toLowerCase().split("-")[0];
     return supported.indexOf(base) !== -1 ? base : null;
   }
-  function currentLang() {
-    var params = new URLSearchParams(window.location.search);
-    return (
-      pick(params.get("lang")) ||
-      pick(localStorage.getItem("zoro_lang")) ||
-      pick(navigator.language) ||
-      "en"
-    );
+  function stored() {
+    try { return localStorage.getItem("zoro_lang"); } catch (e) { return null; }
   }
+  var current =
+    pick(new URLSearchParams(window.location.search).get("lang")) ||
+    pick(stored()) ||
+    pick(navigator.language) ||
+    "en";
+
+  // Translate a key, filling {placeholders} from vars.
+  window.zoroT = function (key, vars) {
+    var table = I18N[current] || I18N.en || {};
+    var text = table[key];
+    if (text === undefined) text = (I18N.en || {})[key];
+    if (text === undefined) text = key;
+    if (vars) {
+      text = text.replace(/\{(\w+)\}/g, function (match, name) {
+        return vars[name] !== undefined && vars[name] !== null ? String(vars[name]) : match;
+      });
+    }
+    return text;
+  };
+  var listeners = [];
+  window.zoroOnLang = function (fn) { listeners.push(fn); };
+
   function applyLang(lang) {
+    current = lang;
     document.documentElement.lang = lang;
-    var table = window.ZORO_I18N[lang] || window.ZORO_I18N.en || {};
     var nodes = document.querySelectorAll("[data-i18n]");
     for (var i = 0; i < nodes.length; i++) {
-      var key = nodes[i].getAttribute("data-i18n");
-      if (table[key] !== undefined) nodes[i].textContent = table[key];
+      nodes[i].textContent = window.zoroT(nodes[i].getAttribute("data-i18n"));
+    }
+    var places = document.querySelectorAll("[data-i18n-placeholder]");
+    for (var j = 0; j < places.length; j++) {
+      places[j].setAttribute("placeholder", window.zoroT(places[j].getAttribute("data-i18n-placeholder")));
+    }
+    var labels = document.querySelectorAll("[data-i18n-aria-label]");
+    for (var k = 0; k < labels.length; k++) {
+      labels[k].setAttribute("aria-label", window.zoroT(labels[k].getAttribute("data-i18n-aria-label")));
     }
     var select = document.getElementById("lang-select");
     if (select) select.value = lang;
     try { localStorage.setItem("zoro_lang", lang); } catch (e) { /* private mode */ }
+    listeners.forEach(function (fn) { try { fn(lang); } catch (e) { /* keep switching */ } });
   }
-  applyLang(currentLang());
+  window.zoroApplyLang = applyLang;
+  applyLang(current);
   var select = document.getElementById("lang-select");
   if (select) select.addEventListener("change", function () { applyLang(this.value); });
 })();
 
 (function () {
   "use strict";
+  var t = window.zoroT;
+
+  // Token handling: read ?token=, keep it in sessionStorage only, strip it from the URL.
   var params = new URLSearchParams(window.location.search);
   var token = params.get("token") || sessionStorage.getItem("zoro_token") || "";
   if (token) {
@@ -232,13 +474,35 @@ window.ZORO_I18N = /*ZORO_I18N*/ || {};
     var clean = window.location.pathname + (params.toString() ? "?" + params.toString() : "");
     window.history.replaceState(null, "", clean);
   }
+
   var tasksEl = document.getElementById("tasks");
+  var statsEl = document.getElementById("stats");
   var chipsEl = document.getElementById("chips");
   var errorEl = document.getElementById("error");
   var countEl = document.getElementById("count");
   var form = document.getElementById("filters");
   var qInput = document.getElementById("q");
   var statusSelect = document.getElementById("status");
+  var refreshBtn = document.getElementById("refresh-btn");
+  var refreshLabel = document.getElementById("refresh-label");
+
+  var KNOWN_STATUS = {
+    completed: 1, failed: 1, cancelled: 1, unverified: 1, awaiting_approval: 1,
+    running: 1, queued: 1, verifying: 1
+  };
+  var SVG_NS = "http://www.w3.org/2000/svg";
+  var ICON_PATHS = {
+    inbox: "M4 13l2.5-7h11L20 13v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-5zm0 0h4l1.5 2.5h5L16 13h4",
+    alert: "M12 8v5m0 3.5v.1M10.3 4.2 2.9 17a1.6 1.6 0 0 0 1.4 2.4h15.4a1.6 1.6 0 0 0 1.4-2.4L13.7 4.2a1.9 1.9 0 0 0-3.4 0z"
+  };
+
+  var state = {
+    loaded: false, busy: false, seq: 0,
+    items: [], total: 0, stats: null,
+    policies: null, policiesOk: false, routines: null,
+    errorKey: "", errorText: "",
+    undoing: {}
+  };
 
   function api(path, options) {
     var opts = options || {};
@@ -262,83 +526,177 @@ window.ZORO_I18N = /*ZORO_I18N*/ || {};
     return node;
   }
 
-  function showError(message) {
-    if (!message) { errorEl.hidden = true; errorEl.textContent = ""; return; }
-    errorEl.hidden = false;
-    errorEl.textContent = message;
+  function icon(name) {
+    var svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("width", "24");
+    svg.setAttribute("height", "24");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "1.8");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("focusable", "false");
+    var path = document.createElementNS(SVG_NS, "path");
+    path.setAttribute("d", ICON_PATHS[name] || ICON_PATHS.inbox);
+    svg.appendChild(path);
+    return svg;
   }
 
   function formatTime(iso) {
     if (!iso) return "";
     var d = new Date(iso);
-    if (isNaN(d.getTime())) return iso;
-    return d.toLocaleString();
+    if (isNaN(d.getTime())) return String(iso);
+    try {
+      return d.toLocaleString(document.documentElement.lang || undefined, {
+        dateStyle: "medium", timeStyle: "short"
+      });
+    } catch (e) {
+      return d.toLocaleString();
+    }
   }
 
-  function renderChips(policies, routines) {
+  function setError(key, text) {
+    state.errorKey = key || "";
+    state.errorText = text || "";
+    renderError();
+  }
+
+  function renderError() {
+    errorEl.textContent = "";
+    var message = state.errorKey ? t(state.errorKey) : state.errorText;
+    if (!message) { errorEl.hidden = true; return; }
+    errorEl.hidden = false;
+    errorEl.appendChild(el("strong", "", t("journal.error.title")));
+    errorEl.appendChild(el("span", "", message));
+  }
+
+  function renderChips() {
     chipsEl.textContent = "";
-    function chip(label, cls) { chipsEl.appendChild(el("span", "chip " + (cls || ""), label)); }
-    if (!policies) {
-      chip("Policies unavailable", "warn");
+    function chip(label, value, tone) {
+      var node = el("span", "chip" + (tone ? " is-" + tone : ""));
+      node.appendChild(el("span", "dot"));
+      node.appendChild(el("span", "", label));
+      if (value !== undefined && value !== null && value !== "") node.appendChild(el("b", "", value));
+      chipsEl.appendChild(node);
+    }
+    var p = state.policies;
+    if (!state.policiesOk || !p) {
+      chip(t("journal.chip.unavailable"), "", "warn");
       return;
     }
-    chip(policies.dnd_active ? "Do Not Disturb: on" : "Do Not Disturb: off", policies.dnd_active ? "warn" : "");
-    chip(policies.watch_mode ? "Watch mode: on" : "Watch mode: off", policies.watch_mode ? "on" : "");
-    chip("Blocked apps: " + (policies.blocked_apps || []).length, (policies.blocked_apps || []).length ? "warn" : "");
-    chip(policies.takeover_on_input ? "Takeover guard: on" : "Takeover guard: off", policies.takeover_on_input ? "on" : "");
-    chip(policies.backups_enabled ? "Undo backups: on" : "Undo backups: off", policies.backups_enabled ? "on" : "warn");
-    if (Array.isArray(routines)) chip("Scheduled routines: " + routines.length, routines.length ? "on" : "");
+    chip(t("journal.chip.dnd"), t(p.dnd_active ? "common.on" : "common.off"), p.dnd_active ? "warn" : "");
+    chip(t("journal.chip.watch"), t(p.watch_mode ? "common.on" : "common.off"), p.watch_mode ? "on" : "");
+    var blocked = (p.blocked_apps || []).length;
+    chip(t("journal.chip.blocked"), String(blocked), blocked ? "warn" : "");
+    chip(t("journal.chip.takeover"), t(p.takeover_on_input ? "common.on" : "common.off"), p.takeover_on_input ? "on" : "");
+    chip(t("journal.chip.backups"), t(p.backups_enabled ? "common.on" : "common.off"), p.backups_enabled ? "on" : "warn");
+    if (Array.isArray(state.routines)) {
+      chip(t("journal.chip.routines"), String(state.routines.length), state.routines.length ? "on" : "");
+    }
+  }
+
+  function renderStats() {
+    statsEl.textContent = "";
+    var stats = state.stats || { total: 0, by_status: {} };
+    var by = stats.by_status || {};
+    var active = (by.running || 0) + (by.queued || 0) + (by.verifying || 0) + (by.awaiting_approval || 0);
+    var cards = [
+      ["", stats.total || 0, t("journal.stats.total")],
+      ["stat-ok", by.completed || 0, t("journal.stats.completed")],
+      ["stat-warn", (by.failed || 0) + (by.unverified || 0) + (by.cancelled || 0), t("journal.stats.attention")],
+      ["stat-info", active, t("journal.stats.active")]
+    ];
+    cards.forEach(function (card) {
+      var box = el("div", "stat " + card[0]);
+      box.appendChild(el("div", "stat-value", String(card[1])));
+      box.appendChild(el("div", "stat-label", card[2]));
+      statsEl.appendChild(box);
+    });
+  }
+
+  function statusLabel(status) {
+    var key = "journal.status." + status;
+    var label = t(key);
+    return label === key ? String(status || "").replace(/_/g, " ") : label;
   }
 
   function renderTask(task) {
-    var card = el("article", "card");
-    var head = el("div", "card-head");
-    var titleWrap = el("div");
-    titleWrap.appendChild(el("h2", "goal", task.goal));
-    titleWrap.appendChild(el("div", "meta",
-      [task.planner, task.desktop, formatTime(task.finished_at || task.created_at)].filter(Boolean).join(" \u00b7 ")));
-    head.appendChild(titleWrap);
-    head.appendChild(el("span", "badge " + task.status, task.status));
+    var card = el("article", "task");
+    var head = el("div", "task-head");
+
+    var title = el("div", "task-title");
+    title.appendChild(el("h2", "goal", task.goal));
+    var meta = [task.planner, task.desktop, formatTime(task.finished_at || task.created_at)]
+      .filter(Boolean).join(" \u00b7 ");
+    if (meta) title.appendChild(el("p", "meta", meta));
+    head.appendChild(title);
+
+    var status = String(task.status || "unknown");
+    var badge = el("span", "badge badge--" + (KNOWN_STATUS[status] ? status : "unknown"));
+    badge.appendChild(el("span", "dot"));
+    badge.appendChild(el("span", "", statusLabel(status)));
+    head.appendChild(badge);
     card.appendChild(head);
 
     var cardData = task.result_card || null;
     var headline = cardData && cardData.headline ? cardData.headline : task.summary;
     if (headline) card.appendChild(el("p", "headline", headline));
 
-    var proof = (cardData && cardData.proof) || [];
-    if (proof.length) {
-      var list = el("ul", "proof");
-      list.setAttribute("aria-label", "Verification proof");
-      proof.forEach(function (item) {
-        var li = el("li", item.passed ? "pass" : "fail");
-        li.appendChild(el("span", "mark", item.passed ? "\u2713" : "\u2717"));
-        var body = el("div");
-        body.appendChild(el("div", "desc", item.description));
-        if (item.detail) body.appendChild(el("div", "detail", item.detail));
-        li.appendChild(body);
-        list.appendChild(li);
-      });
-      card.appendChild(list);
+    if (cardData) {
+      var proofBlock = el("div", "proof-block");
+      proofBlock.appendChild(el("h3", "proof-title", t("journal.proof.label")));
+      var proof = Array.isArray(cardData.proof) ? cardData.proof : [];
+      if (proof.length) {
+        var list = el("ul", "proof-list");
+        list.setAttribute("aria-label", t("journal.proof.label"));
+        proof.forEach(function (item) {
+          var li = el("li", "proof-item " + (item.passed ? "pass" : "fail"));
+          li.appendChild(el("span", "proof-mark", item.passed ? "\u2713" : "\u2717"));
+          var body = el("div", "proof-body");
+          body.appendChild(el("div", "proof-desc", item.description));
+          if (item.detail) body.appendChild(el("div", "proof-detail", item.detail));
+          li.appendChild(body);
+          list.appendChild(li);
+        });
+        proofBlock.appendChild(list);
+      } else {
+        proofBlock.appendChild(el("p", "proof-note", t("journal.proof.none")));
+      }
+      card.appendChild(proofBlock);
     }
 
-    var foot = el("div", "card-foot");
-    var metaBits = [];
-    if (cardData) metaBits.push(cardData.steps_executed + " step(s) executed");
-    if (task.undone_at) metaBits.push("Undone " + formatTime(task.undone_at));
-    else if (task.backup_id) metaBits.push("Backup " + task.backup_id);
-    foot.appendChild(el("span", "meta", metaBits.join(" \u00b7 ")));
+    var foot = el("div", "task-foot");
+    var bits = [];
+    if (cardData && typeof cardData.steps_executed === "number") {
+      bits.push(t("journal.steps", { count: cardData.steps_executed }));
+    }
+    if (task.undone_at) bits.push(t("journal.undone", { time: formatTime(task.undone_at) }));
+    else if (task.backup_id) bits.push(t("journal.backup", { id: task.backup_id }));
+    foot.appendChild(el("span", "meta", bits.join(" \u00b7 ")));
 
     var actions = el("div", "actions");
     if (task.undo_available && task.status !== "running" && task.status !== "queued") {
-      var undoBtn = el("button", "", "Undo this task");
+      var undoBtn = el("button", "btn btn-sm btn-ghost", state.undoing[task.id] ? t("journal.undo.busy") : t("journal.undo"));
       undoBtn.type = "button";
-      undoBtn.setAttribute("aria-label", "Undo changes made by: " + task.goal);
+      undoBtn.setAttribute("aria-label", t("journal.undo.aria", { goal: task.goal }));
+      undoBtn.disabled = !!state.undoing[task.id];
       undoBtn.addEventListener("click", function () {
-        undoBtn.disabled = true;
-        undoBtn.textContent = "Undoing\u2026";
+        if (state.undoing[task.id]) return;
+        state.undoing[task.id] = true;
+        renderTasks();
         api("/v1/tasks/" + encodeURIComponent(task.id) + "/undo", { method: "POST" })
-          .then(function () { showError(""); return refresh(); })
-          .catch(function (err) { showError(err.message); undoBtn.disabled = false; undoBtn.textContent = "Undo this task"; });
+          .then(function () {
+            delete state.undoing[task.id];
+            setError("", "");
+            return load(false);
+          })
+          .catch(function (err) {
+            delete state.undoing[task.id];
+            setError("", t("journal.undo.failed", { message: err.message }));
+            renderTasks();
+          });
       });
       actions.appendChild(undoBtn);
     }
@@ -347,43 +705,146 @@ window.ZORO_I18N = /*ZORO_I18N*/ || {};
     return card;
   }
 
-  function refresh() {
-    var query = new URLSearchParams();
-    query.set("limit", "100");
-    if (qInput.value.trim()) query.set("q", qInput.value.trim());
-    if (statusSelect.value && !qInput.value.trim()) query.set("status", statusSelect.value);
-    var historyPromise = api("/v1/history?" + query.toString());
-    var policiesPromise = api("/v1/policies").catch(function () { return null; });
-    var routinesPromise = api("/v1/routines").catch(function () { return null; });
-    return Promise.all([historyPromise, policiesPromise, routinesPromise]).then(function (results) {
-      var history = results[0];
-      var policies = results[1];
-      var routinesBody = results[2];
-      var routines = routinesBody && Array.isArray(routinesBody.routines) ? routinesBody.routines : null;
-      renderChips(policies, routines);
-      var tasks = (history && history.items) || [];
-      if (statusSelect.value && qInput.value.trim()) {
-        tasks = tasks.filter(function (t) { return t.status === statusSelect.value; });
-      }
-      tasksEl.textContent = "";
-      countEl.textContent = tasks.length + " task(s)";
-      if (!tasks.length) {
-        tasksEl.appendChild(el("p", "empty", "No tasks match yet. Ask Zoro to do something and it will show up here with its proof."));
-        return;
-      }
-      tasks.forEach(function (task) { tasksEl.appendChild(renderTask(task)); });
-    }).catch(function (err) {
-      showError(err.message === "Failed to fetch" ? "Could not reach the Zoro brain. Is it running?" : err.message);
-      throw err;
-    });
+  function emptyState(name, title, body, retry) {
+    var box = el("div", "empty");
+    var badge = el("div", "empty-icon");
+    badge.appendChild(icon(name));
+    box.appendChild(badge);
+    box.appendChild(el("h2", "", title));
+    box.appendChild(el("p", "", body));
+    if (retry) {
+      var btn = el("button", "btn btn-primary", t("common.retry"));
+      btn.type = "button";
+      btn.addEventListener("click", function () { load(true); });
+      box.appendChild(btn);
+    }
+    return box;
   }
 
-  form.addEventListener("submit", function (event) { event.preventDefault(); refresh().catch(function () {}); });
-  statusSelect.addEventListener("change", function () { refresh().catch(function () {}); });
-  refresh().catch(function () {});
+  function renderTasks() {
+    tasksEl.textContent = "";
+    countEl.textContent = t("journal.count", { shown: state.items.length, total: state.total || 0 });
+
+    if (!state.loaded) {
+      var loading = el("div", "loading");
+      loading.appendChild(el("span", "spinner"));
+      loading.appendChild(el("span", "", t("journal.loading")));
+      tasksEl.appendChild(loading);
+      return;
+    }
+    if (state.errorKey || state.errorText) {
+      if (!state.items.length) {
+        tasksEl.appendChild(emptyState(
+          "alert", t("journal.error.title"),
+          state.errorKey ? t(state.errorKey) : state.errorText, true
+        ));
+      }
+      // Otherwise the banner above the list explains the stale-data state.
+    }
+    if (state.items.length) {
+      state.items.forEach(function (task) { tasksEl.appendChild(renderTask(task)); });
+      return;
+    }
+    if (state.errorKey || state.errorText) {
+      if (tasksEl.childNodes.length) return;
+    }
+    var hasFilters = !!qInput.value.trim() || !!statusSelect.value;
+    if (hasFilters) {
+      tasksEl.appendChild(emptyState(
+        "inbox", t("journal.nomatch.title"), t("journal.nomatch.body"), false
+      ));
+    } else {
+      tasksEl.appendChild(emptyState(
+        "inbox", t("journal.empty.title"), t("journal.empty.body"), false
+      ));
+    }
+  }
+
+  function setBusy(busy) {
+    state.busy = busy;
+    refreshBtn.disabled = busy;
+    refreshLabel.setAttribute("data-i18n", busy ? "journal.refreshing" : "journal.refresh");
+    refreshLabel.textContent = t(busy ? "journal.refreshing" : "journal.refresh");
+  }
+
+  function renderAll() {
+    renderChips();
+    renderStats();
+    renderError();
+    renderTasks();
+  }
+
+  function load(manual) {
+    state.seq += 1;
+    var mySeq = state.seq;
+    var query = new URLSearchParams();
+    query.set("limit", "100");
+    var q = qInput.value.trim();
+    if (q) query.set("q", q);
+    if (statusSelect.value) query.set("status", statusSelect.value);
+    if (manual || !state.loaded) {
+      setBusy(true);
+      if (!state.loaded) renderTasks();
+    }
+    var historyPromise = api("/v1/history?" + query.toString());
+    var policiesPromise = api("/v1/policies")
+      .then(function (body) { return { ok: true, body: body }; })
+      .catch(function () { return { ok: false, body: null }; });
+    var routinesPromise = api("/v1/routines")
+      .then(function (body) { return { ok: true, body: body }; })
+      .catch(function () { return { ok: false, body: null }; });
+
+    return Promise.all([historyPromise, policiesPromise, routinesPromise])
+      .then(function (results) {
+        if (mySeq !== state.seq) return;
+        var history = results[0] || {};
+        state.items = Array.isArray(history.items) ? history.items : [];
+        state.total = typeof history.total === "number" ? history.total : state.items.length;
+        if (history.stats) state.stats = history.stats;
+        state.policiesOk = results[1].ok;
+        state.policies = results[1].ok ? results[1].body : null;
+        state.routines = results[2].ok && results[2].body && Array.isArray(results[2].body.routines)
+          ? results[2].body.routines : null;
+        state.loaded = true;
+        setError("", "");
+        renderAll();
+      })
+      .catch(function (err) {
+        if (mySeq !== state.seq) return;
+        state.loaded = true;
+        var message = (err && err.message) || "";
+        if (!message || message === "Failed to fetch" || err instanceof TypeError) {
+          setError("journal.error.unreachable", "");
+        } else {
+          setError("", message);
+        }
+        renderTasks();
+      })
+      .then(function () {
+        if (mySeq === state.seq) setBusy(false);
+      });
+  }
+
+  form.addEventListener("submit", function (event) {
+    event.preventDefault();
+    load(true);
+  });
+  statusSelect.addEventListener("change", function () { load(false); });
+  var searchTimer = null;
+  qInput.addEventListener("input", function () {
+    window.clearTimeout(searchTimer);
+    searchTimer = window.setTimeout(function () { load(false); }, 280);
+  });
+  window.zoroOnLang(function () {
+    renderAll();
+    refreshLabel.textContent = t(state.busy ? "journal.refreshing" : "journal.refresh");
+  });
+
+  renderAll();
+  load(false);
   window.setInterval(function () {
-    if (!document.hidden && !qInput.value.trim()) refresh().catch(function () {});
-  }, 10000);
+    if (!document.hidden && !qInput.value.trim() && !state.busy) load(false);
+  }, 12000);
 })();
 </script>
 </body>

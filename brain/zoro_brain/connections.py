@@ -791,6 +791,35 @@ def _provider_error_text(response: httpx.Response, api_key: str | None) -> str:
     return text[:200]
 
 
+_ANTHROPIC_DEFAULT_BASE_URL = "https://api.anthropic.com"
+_ANTHROPIC_VERSION = "2023-06-01"
+
+
+def _probe_target(runtime: RuntimeConnection) -> tuple[str, str, str]:
+    """Return ``(provider, url, display_base)`` for the API surface Zoro will actually use.
+
+    The probe must speak the same protocol as the planner the orchestrator picks for this
+    connection, otherwise a working Gemini / OpenRouter / Ollama / Anthropic setup would be
+    reported as broken (or worse, a broken one as working).
+    """
+    from .providers import ANTHROPIC, GEMINI, OLLAMA, OPENROUTER, detect_provider
+
+    creds = OpenAICredentials(
+        api_key=runtime.api_key,
+        base_url=runtime.base_url,
+        planner_model=runtime.planner_model,
+        kind=runtime.kind,
+    )
+    provider = detect_provider(creds)
+    if provider == ANTHROPIC:
+        base = (runtime.base_url or _ANTHROPIC_DEFAULT_BASE_URL).rstrip("/")
+        return provider, f"{base}/v1/messages", base
+    base = (runtime.base_url or DEFAULT_OPENAI_BASE_URL).rstrip("/")
+    if provider in (GEMINI, OPENROUTER, OLLAMA):
+        return provider, f"{base}/chat/completions", base
+    return provider, f"{base}/responses", base
+
+
 async def probe_connection(
     runtime: RuntimeConnection,
     *,
@@ -799,12 +828,17 @@ async def probe_connection(
     timeout: float = 15.0,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> dict[str, Any]:
-    """Send one minimal Responses request to prove the connection works end to end."""
+    """Send one minimal request matching the provider's real API surface.
+
+    OpenAI / Responses gateways get a tiny Responses call that also checks the
+    ``computer`` tool; Gemini, OpenRouter and local Ollama get a chat-completions call;
+    Anthropic gets a minimal Messages call. A local Ollama server needs no API key.
+    """
     if runtime.kind == "demo":
         return {
             "ok": True,
             "status_code": None,
-            "message": "Demo brain is built in: no network or API key needed.",
+            "message": "Demo brain is built in: no network or API key needed. It only runs scripted tasks.",
             "latency_ms": 0,
             "model": None,
         }
@@ -816,36 +850,90 @@ async def probe_connection(
             "latency_ms": 0,
             "model": runtime.planner_model,
         }
-    if not runtime.api_key:
+
+    provider, url, display_base = _probe_target(runtime)
+    keyless_local = provider == "ollama" and not runtime.api_key and not has_key
+    if not runtime.api_key and not keyless_local:
         if runtime.kind == "openai" or has_key:
-            return {
-                "ok": False,
-                "status_code": None,
-                "message": "No API key is available for this connection.",
-                "latency_ms": 0,
-                "model": runtime.planner_model,
-            }
+            message = "No API key is available for this connection."
+        else:
+            message = "Enter an API key first; this provider needs one for the check."
         return {
             "ok": False,
             "status_code": None,
-            "message": "Enter an API key first; this provider needs one for the check.",
+            "message": message,
             "latency_ms": 0,
             "model": runtime.planner_model,
         }
 
-    url = f"{(runtime.base_url or DEFAULT_OPENAI_BASE_URL).rstrip('/')}/responses"
-    headers = {
-        "Authorization": f"Bearer {runtime.api_key}",
-        "Content-Type": "application/json",
-    }
-    body = {
-        "model": runtime.planner_model,
-        "input": "Reply with the single word: pong. Do not call any tool.",
-        "max_output_tokens": 16,
-        # Zoro's planner drives the Responses API `computer` tool; an endpoint that rejects
-        # the tool definition here cannot run Zoro tasks even if chat completions work.
-        "tools": [{"type": "computer"}],
-    }
+    headers: dict[str, str] = {"Content-Type": "application/json"}
+    if provider == "anthropic":
+        headers["x-api-key"] = runtime.api_key or ""
+        headers["anthropic-version"] = _ANTHROPIC_VERSION
+        body: dict[str, Any] = {
+            "model": runtime.planner_model,
+            "max_tokens": 16,
+            "messages": [
+                {"role": "user", "content": "Reply with the single word: pong."}
+            ],
+        }
+        success_message = (
+            f"Connected: {runtime.planner_model} answered the Anthropic Messages API."
+        )
+        reject_hint = (
+            "The provider rejected the request (HTTP 400): check the model name and "
+            "that this Anthropic endpoint accepts the Messages API."
+        )
+        not_found_hint = (
+            f"HTTP 404: check the base URL and that model {runtime.planner_model!r} "
+            "exists at this Anthropic endpoint."
+        )
+    elif provider in ("gemini", "openrouter", "ollama"):
+        if runtime.api_key:
+            headers["Authorization"] = f"Bearer {runtime.api_key}"
+        body = {
+            "model": runtime.planner_model,
+            "messages": [
+                {"role": "user", "content": "Reply with the single word: pong."}
+            ],
+            "max_tokens": 16,
+        }
+        success_message = (
+            f"Connected: {runtime.planner_model} answered the OpenAI-compatible "
+            "chat completions API."
+        )
+        reject_hint = (
+            "The provider rejected the request (HTTP 400): check the model name and the "
+            "base URL for this OpenAI-compatible chat completions endpoint."
+        )
+        not_found_hint = (
+            f"HTTP 404: check the base URL and that model {runtime.planner_model!r} "
+            "exists at this provider."
+        )
+    else:
+        headers["Authorization"] = f"Bearer {runtime.api_key}"
+        body = {
+            "model": runtime.planner_model,
+            "input": "Reply with the single word: pong. Do not call any tool.",
+            "max_output_tokens": 16,
+            # Zoro's planner drives the Responses API `computer` tool; an endpoint that
+            # rejects the tool definition here cannot run Zoro tasks even if chat
+            # completions work.
+            "tools": [{"type": "computer"}],
+        }
+        success_message = (
+            f"Connected: {runtime.planner_model} answered the Responses API and accepted "
+            "the computer tool."
+        )
+        reject_hint = (
+            "The provider rejected the request (HTTP 400): this endpoint or model must "
+            "support the Responses API with the `computer` tool."
+        )
+        not_found_hint = (
+            f"HTTP 404: check the base URL and that model {runtime.planner_model!r} exists "
+            "and supports the Responses API with the computer tool."
+        )
+
     started = time.perf_counter()
     try:
         async with httpx.AsyncClient(
@@ -864,21 +952,17 @@ async def probe_connection(
         return {
             "ok": False,
             "status_code": None,
-            "message": f"Could not reach {runtime.base_url}: {type(exc).__name__}.",
+            "message": f"Could not reach {display_base}: {type(exc).__name__}.",
             "latency_ms": int((time.perf_counter() - started) * 1000),
             "model": runtime.planner_model,
         }
     latency_ms = int((time.perf_counter() - started) * 1000)
     status = response.status_code
     if 200 <= status < 300:
-        message = (
-            f"Connected: {runtime.planner_model} answered the Responses API and accepted "
-            "the computer tool."
-        )
         return {
             "ok": True,
             "status_code": status,
-            "message": message,
+            "message": success_message,
             "latency_ms": latency_ms,
             "model": runtime.planner_model,
         }
@@ -886,15 +970,9 @@ async def probe_connection(
     if status in (401, 403):
         message = f"The provider rejected the API key (HTTP {status})."
     elif status == 400:
-        message = (
-            "The provider rejected the request (HTTP 400): this endpoint or model must "
-            "support the Responses API with the `computer` tool."
-        )
+        message = reject_hint
     elif status == 404:
-        message = (
-            f"HTTP 404: check the base URL and that model {runtime.planner_model!r} exists "
-            "and supports the Responses API with the computer tool."
-        )
+        message = not_found_hint
     elif status == 429:
         message = "The provider rate-limited or quota-limited this key (HTTP 429)."
     else:

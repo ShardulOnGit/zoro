@@ -29,7 +29,7 @@ Zoro is a lightweight pixel-art desktop pet that sits on your Windows desktop an
 | `target/release/zoro.exe` | release build of the companion (`zoro-launcher.exe` supervises brain + pet) |
 | `LICENSE`, `PRIVACY.md`, `THIRD_PARTY_NOTICES.md` | MIT licence, privacy model and bundled-component notices |
 | `brain/zoro_brain/` | Python brain package (`config`, `models`, `events`, `companion`, `safety`, `desktop`, `verify`, `planner`, `orchestrator`, `voice`, `app`, `cli`, `__main__`) |
-| `brain/tests/` | pytest suite (473 tests; 1-2 desktop-dependent checks skip themselves when screen capture is unavailable) |
+| `brain/tests/` | pytest suite (609 tests; the desktop-capture check skips itself when screen capture is unavailable) |
 | `brain/pyproject.toml` | brain package metadata / dependencies (`zoro-brain`, `zoro-cli` scripts) |
 
 ## Quick start
@@ -164,7 +164,7 @@ cargo build --release
 
 ```powershell
 (Get-Item target\release\zoro.exe).Length      # 444416 bytes
-cargo test                                       # 39 tests
+cargo test                                       # 71 tests (61 companion + 10 launcher)
 ```
 
 ## The brain (`zoro-brain`)
@@ -405,11 +405,11 @@ Known limitations: mouse clicks are not semantically classified by the local pol
 ```powershell
 # Companion
 cd E:\Projects\zoro
-cargo test                    # 63 passed: 55 companion + 8 launcher
+cargo test                    # 71 passed: 61 companion + 10 launcher
 
 # Brain
 cd E:\Projects\zoro\brain
-python -m pytest              # 604 collected: 603 passed, 1 skipped (desktop-capture dependent)
+python -m pytest              # 609 collected: 608 passed, 1 skipped (desktop-capture dependent)
 ```
 
 What the brain suite covers:

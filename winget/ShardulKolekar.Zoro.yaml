@@ -32,13 +32,13 @@ NestedInstallerFiles:
   - RelativeFilePath: zoro.exe
     PortableCommandAlias: zoro
 Installers:
-  # x64 hash below is from the local 2026-12-29 build (frozen brain + Gemini planner
-  # + Gemini voice + offline wake word + PTT + Anthropic/OpenRouter/Ollama providers).
+  # x64 hash below is from the local 2026-12-30 build (redesigned Ask Zoro bar and
+  # journal/setup UI + provider-aware connection probe).
   # Re-run `Get-FileHash <release zip> -Algorithm SHA256` against the exact artifact
   # uploaded to the GitHub release and update this before submitting to winget-pkgs.
   - Architecture: x64
     InstallerUrl: https://github.com/ShardulKolekar/zoro/releases/download/v0.1.0/zoro-0.1.0-win-x64-portable.zip
-    InstallerSha256: 9dab16aee449f075446b8dd933c52679ea948f5d4e246d47d749dc4c019e6fd5
+    InstallerSha256: AD7C2D93F6B578C2C992522D41F35FBAEB9C26F2F47CF505E5C59E9159C7E59F
   - Architecture: Arm64
     # No ARM64 build exists yet (toolchain not installed on this machine); the CI
     # workflow builds aarch64-pc-windows-gnu. Fill this from that artifact at release.

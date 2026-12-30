@@ -6,7 +6,8 @@
 //! - generate + store the shared auth token in `<data dir>\token.txt`
 //! - start `zoro-brain` (frozen exe next to the launcher, or `python -m zoro_brain`)
 //!   and `zoro.exe` (the pet), restarting them with backoff if they die
-//! - tray menu: start/stop, open the browser setup page, toggle "start with Windows"
+//! - tray menu: Ask Zoro, open the activity journal and setup page, start/stop,
+//!   toggle "start with Windows"
 //! - on first run, open the setup page for onboarding
 //!
 //! The launcher never blocks the UI thread: process checks happen on a 1s timer.
@@ -49,6 +50,8 @@ const IDM_STOP: u32 = 2;
 const IDM_SETUP: u32 = 3;
 const IDM_AUTOSTART: u32 = 4;
 const IDM_QUIT: u32 = 5;
+const IDM_JOURNAL: u32 = 6;
+const IDM_ASK: u32 = 7;
 
 const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const RUN_VALUE: &str = "Zoro";
@@ -133,6 +136,48 @@ pub fn setup_url(brain_url: &str, token: &str) -> String {
         brain_url.trim_end_matches('/'),
         token
     )
+}
+
+/// The URL of the browser activity journal, with the auth token as a query parameter.
+pub fn journal_url(brain_url: &str, token: &str) -> String {
+    format!("{}/ui?token={}", brain_url.trim_end_matches('/'), token)
+}
+
+/// Open a URL in the user's default browser.
+fn open_in_browser(url: &str) {
+    let op_wide = wide("open");
+    let url_wide = wide(url);
+    unsafe {
+        ShellExecuteW(
+            null_mut(),
+            op_wide.as_ptr(),
+            url_wide.as_ptr(),
+            null(),
+            null(),
+            1,
+        );
+    }
+}
+
+/// Bring up the pet's "Ask Zoro" window from the tray menu. The bar lives in the pet
+/// process, so post it a registered window message that `command.rs` handles.
+fn show_command_bar() -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        FindWindowW, PostMessageW, RegisterWindowMessageW,
+    };
+    let class_name = wide("ZoroCommandBar");
+    let msg_name = wide("ZoroShowCommandBar");
+    unsafe {
+        let hwnd = FindWindowW(class_name.as_ptr(), null());
+        if hwnd.is_null() {
+            return false;
+        }
+        let msg = RegisterWindowMessageW(msg_name.as_ptr());
+        if msg == 0 {
+            return false;
+        }
+        PostMessageW(hwnd, msg, 0, 0) != 0
+    }
 }
 
 /// Restart backoff: 1s, 2s, 4s, 8s ... capped at 30s. Pure so it can be tested.
@@ -615,20 +660,18 @@ impl App {
                 }
             }
             IDM_STOP => self.stop(),
+            IDM_ASK => {
+                if !show_command_bar() {
+                    self.set_tip("Zoro — command bar not ready yet; try again in a moment");
+                }
+            }
+            IDM_JOURNAL => {
+                let url = journal_url(&self.config.brain_url(), &self.token);
+                open_in_browser(&url);
+            }
             IDM_SETUP => {
                 let url = setup_url(&self.config.brain_url(), &self.token);
-                let url_wide: Vec<u16> = url.encode_utf16().chain(std::iter::once(0)).collect();
-                let op_wide: Vec<u16> = "open".encode_utf16().chain(std::iter::once(0)).collect();
-                unsafe {
-                    ShellExecuteW(
-                        null_mut(),
-                        op_wide.as_ptr(),
-                        url_wide.as_ptr(),
-                        null(),
-                        null(),
-                        1,
-                    );
-                }
+                open_in_browser(&url);
             }
             IDM_AUTOSTART => {
                 let target = std::env::current_exe()
@@ -702,17 +745,29 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                             return 0;
                         }
                         use windows_sys::Win32::UI::WindowsAndMessaging::{
-                            AppendMenuW, DestroyMenu, SetForegroundWindow, TrackPopupMenu,
-                            MF_STRING, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+                            AppendMenuW, DestroyMenu, SetForegroundWindow, SetMenuDefaultItem,
+                            TrackPopupMenu, MF_SEPARATOR, MF_STRING, TPM_BOTTOMALIGN,
+                            TPM_RETURNCMD, TPM_RIGHTBUTTON,
                         };
+                        let ask_label = wide("Ask Zoro\u{2026}\tCtrl+Alt+Space");
+                        let journal_label = wide("Open activity journal");
+                        let setup_label = wide("Open setup\u{2026}");
                         let start_label = wide(if running { "Stop Zoro" } else { "Start Zoro" });
-                        let setup_label = wide("Open setup page");
                         let auto_label = wide(if app.config.autostart {
                             "✓ Start with Windows"
                         } else {
                             "Start with Windows"
                         });
                         let quit_label = wide("Quit launcher");
+                        AppendMenuW(menu, MF_STRING, IDM_ASK as usize, ask_label.as_ptr());
+                        AppendMenuW(
+                            menu,
+                            MF_STRING,
+                            IDM_JOURNAL as usize,
+                            journal_label.as_ptr(),
+                        );
+                        AppendMenuW(menu, MF_STRING, IDM_SETUP as usize, setup_label.as_ptr());
+                        AppendMenuW(menu, MF_SEPARATOR, 0, null());
                         AppendMenuW(
                             menu,
                             MF_STRING,
@@ -723,9 +778,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                             },
                             start_label.as_ptr(),
                         );
-                        AppendMenuW(menu, MF_STRING, IDM_SETUP as usize, setup_label.as_ptr());
+                        AppendMenuW(menu, MF_SEPARATOR, 0, null());
                         AppendMenuW(menu, MF_STRING, IDM_AUTOSTART as usize, auto_label.as_ptr());
+                        AppendMenuW(menu, MF_SEPARATOR, 0, null());
                         AppendMenuW(menu, MF_STRING, IDM_QUIT as usize, quit_label.as_ptr());
+                        SetMenuDefaultItem(menu, IDM_ASK, 0);
                         SetForegroundWindow(app.hwnd);
                         let cmd = TrackPopupMenu(
                             menu,
@@ -947,6 +1004,14 @@ mod tests {
         assert_eq!(
             setup_url("http://127.0.0.1:7790/", "abc123"),
             "http://127.0.0.1:7790/ui/setup?token=abc123"
+        );
+    }
+
+    #[test]
+    fn journal_url_strips_trailing_slash_and_appends_token() {
+        assert_eq!(
+            journal_url("http://127.0.0.1:7790/", "abc123"),
+            "http://127.0.0.1:7790/ui?token=abc123"
         );
     }
 
